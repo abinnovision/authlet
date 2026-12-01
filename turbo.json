@@ -3,12 +3,6 @@
 	"ui": "stream",
 	"noUpdateNotifier": true,
 	"tasks": {
-		"start:dev": {
-			"dependsOn": ["generate"],
-			"persistent": true,
-			"interruptible": true,
-			"cache": false
-		},
 		"fix": {
 			"dependsOn": ["format:fix", "lint:fix", "sort:fix"]
 		},
@@ -18,38 +12,32 @@
 		"format:fix": {},
 		"format:check": {},
 		"lint:fix": {
-			"dependsOn": ["^build", "generate"]
+			"dependsOn": ["^build"]
 		},
 		"lint:check": {
-			"dependsOn": ["^build", "generate"]
+			"dependsOn": ["^build"]
 		},
 		"sort:fix": {},
 		"sort:check": {},
 		"build": {
 			"inputs": ["src/**/*"],
 			"outputs": ["dist/**/*"],
-			"dependsOn": ["generate"],
-			"env": ["BUILD_VERSION", "BUILD_COMMIT"]
-		},
-		"generate": {
-			"inputs": ["src/**", ".env.example"],
-			"outputs": ["gen/**", "src/**/*.generated.ts", "src/**/*.gen.ts"],
 			"dependsOn": ["^build"]
 		},
 		"typecheck": {
-			"dependsOn": ["^build", "generate"],
+			"dependsOn": ["^build"],
 			"inputs": ["src/**/*", "test/**/*"]
 		},
 		"test-unit": {
-			"dependsOn": ["^build", "generate"],
+			"dependsOn": ["^build"],
 			"inputs": ["src/**/*", "test/**/*"]
 		},
 		"test-integration": {
-			"dependsOn": ["^build", "generate"],
+			"dependsOn": ["^build"],
 			"inputs": ["src/**/*", "test/**/*"]
 		},
 		"test-e2e": {
-			"dependsOn": ["^build", "generate"],
+			"dependsOn": ["^build"],
 			"inputs": ["src/**/*", "test/**/*"]
 		}
 	}

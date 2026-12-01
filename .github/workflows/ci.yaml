@@ -29,23 +29,14 @@ jobs:
     with:
       test-types: "unit"
 
-  publish-oci:
-    name: Publish OCI
+  publish-npm:
+    name: Publish npm
     needs: ci
-    uses: abinnovision/actions/.github/workflows/workflow.yaml@publish-oci-v2
+    uses: abinnovision/actions/.github/workflows/workflow.yaml@publish-npm-v2
     permissions:
       contents: read
       id-token: write
       packages: write
-      actions: write
     with:
       releases: ${{ needs.ci.outputs.releases }}
-      image: app-{id}
-      registry: ${{ vars.FOUNDRY_REGISTRY_DOCKER }}
-      gcp-workload-identity-provider: ${{ vars.FOUNDRY_WIF_PROVIDER }}
-      # Format: unit-id,type,target-repo,application[,image-name]
-      gitops-routes: |
-        backend,prerelease,__GITOPS_REPO__,staging
-        backend,release,__GITOPS_REPO__,production
-        web,prerelease,__GITOPS_REPO__,staging
-        web,release,__GITOPS_REPO__,production
+      npm: true

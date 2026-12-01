@@ -10,17 +10,10 @@ branches:
       build: beta
 
 defaults:
-  tagFormat: app-{id}-v{version}
+  tagFormat: "{id}-v{version}"
 
 units:
-  apps/backend: { release: true, tags: [source] }
-  apps/web: { release: true, tags: [source] }
-
-# Backend and web share one version and one GitHub release.
-groups:
-  app:
-    units: [backend, web]
-    releaseTag: v{version}
+  packages/authlet: { release: true, tags: [dist], initialVersion: 0.1.0 }
 
 # Changes here rebuild every unit (added to the node plugin defaults:
 # yarn.lock, .yarnrc.yml, root package.json, tsconfig*.json, turbo.json).
@@ -29,16 +22,11 @@ globalInputs:
 
 ignore:
   - "*.md"
-  - tools/**
   - .github/**
   - .claude/**
   - .conductor/**
   - .idea/**
   - .husky/**
   - .vscode/**
-  - Makefile
-  - docker-compose.yml
-  - docker_postgres_init.sql
-  - .env.example
   - .editorconfig
   - .gitattributes
