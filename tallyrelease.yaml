@@ -13,8 +13,7 @@ defaults:
   tagFormat: "{id}-v{version}"
 
 units:
-  # Not released yet: switch to `release: true` to publish the first version.
-  packages/authlet: { release: false, tags: [dist], initialVersion: 0.1.0 }
+  packages/authlet: { release: true, tags: [dist], initialVersion: 0.1.0 }
 
 # Changes here rebuild every unit (added to the node plugin defaults:
 # yarn.lock, .yarnrc.yml, root package.json, tsconfig*.json, turbo.json).
