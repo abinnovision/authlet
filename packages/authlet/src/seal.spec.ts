@@ -77,9 +77,17 @@ describe("createSealer", () => {
 		).resolves.toBe("x");
 	});
 
-	it("rejects a short secret", async () => {
-		await expect(createSealer("short").seal("client", {})).rejects.toThrow(
-			/at least 32/,
+	it("rejects a short secret at creation", () => {
+		expect(() => createSealer("short")).toThrow(/at least 32/);
+	});
+
+	it("rejects a key that isn't for AES-GCM encryption", async () => {
+		const key = await crypto.subtle.generateKey(
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["sign"],
 		);
+
+		expect(() => createSealer(key)).toThrow(/AES-GCM/);
 	});
 });

@@ -44,12 +44,6 @@ const fromBase64Url = (value: string): Uint8Array<ArrayBuffer> =>
 	);
 
 const deriveKey = async (secret: string): Promise<CryptoKey> => {
-	if (secret.length < MIN_SECRET_LENGTH) {
-		throw new Error(
-			`The authlet secret must be at least ${String(MIN_SECRET_LENGTH)} characters long.`,
-		);
-	}
-
 	const material = await crypto.subtle.importKey(
 		"raw",
 		encoder.encode(secret),
@@ -77,6 +71,24 @@ const deriveKey = async (secret: string): Promise<CryptoKey> => {
  * AES-GCM `CryptoKey` with the `encrypt` and `decrypt` usages.
  */
 export const createSealer = (secret: string | CryptoKey): Sealer => {
+	// Checked here, not in deriveKey, so a bad secret fails at setup instead of as an unhandled rejection.
+	if (typeof secret === "string" && secret.length < MIN_SECRET_LENGTH) {
+		throw new Error(
+			`The authlet secret must be at least ${String(MIN_SECRET_LENGTH)} characters long.`,
+		);
+	}
+
+	if (
+		typeof secret !== "string" &&
+		(secret.algorithm.name !== "AES-GCM" ||
+			!secret.usages.includes("encrypt") ||
+			!secret.usages.includes("decrypt"))
+	) {
+		throw new Error(
+			"The authlet key must be an AES-GCM CryptoKey with the encrypt and decrypt usages.",
+		);
+	}
+
 	const key =
 		typeof secret === "string" ? deriveKey(secret) : Promise.resolve(secret);
 

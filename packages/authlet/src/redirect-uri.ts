@@ -1,7 +1,16 @@
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/** Schemes that make the browser run or show content instead of handing the code to an app. */
-const BLOCKED_PROTOCOLS = new Set(["javascript:", "data:"]);
+/** Schemes the browser handles itself instead of handing the code to an app. */
+const BLOCKED_PROTOCOLS = new Set([
+	"about:",
+	"blob:",
+	"data:",
+	"file:",
+	"filesystem:",
+	"javascript:",
+	"vbscript:",
+	"view-source:",
+]);
 
 /**
  * Accepts https, plain http only to the user's own machine (the code would otherwise travel

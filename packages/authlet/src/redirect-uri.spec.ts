@@ -18,6 +18,12 @@ describe("isValidRedirectUri", () => {
 		"https://client.example.com/callback#fragment",
 		"javascript:alert(1)",
 		"data:text/html,hi",
+		"vbscript:msgbox(1)",
+		"blob:https://client.example.com/0b2c",
+		"file:///etc/passwd",
+		"about:blank",
+		"view-source:https://client.example.com",
+		"filesystem:https://client.example.com/temporary/x",
 		"not a url",
 		42,
 	])("rejects %s", (uri) => {
