@@ -422,7 +422,7 @@ describe("createAuthlet", () => {
 			const res = await register(authlet, { redirect_uris: [REDIRECT_URI] });
 
 			await expect(res.json()).resolves.toMatchObject({
-				client_name: "An MCP client",
+				client_name: "An OAuth client",
 			});
 		});
 	});
