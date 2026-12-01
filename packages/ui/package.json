@@ -41,9 +41,9 @@
 		"@urql/exchange-retry": "^2.0.0",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
-		"graphql-sse": "^2.6.3",
-		"lucide-react": "^1.70.0",
-		"tailwind-merge": "^3.7.0",
+		"graphql-sse": "^2.6.4",
+		"lucide-react": "^1.81.0",
+		"tailwind-merge": "^3.7.1",
 		"urql": "^5.0.4"
 	},
 	"devDependencies": {
