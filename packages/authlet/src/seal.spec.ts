@@ -3,78 +3,139 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSealer } from "./seal.js";
 
 const SECRET = "a-test-secret-that-is-long-enough!";
+const ISSUER = "https://cms.example.com/api/mcp/oauth";
+const CLIENT = { name: "Cursor", redirectUris: ["cursor://callback"] };
+const CODE = {
+	clientId: "client",
+	redirectUri: "cursor://callback",
+	codeChallenge: "challenge",
+	resource: "https://cms.example.com/api/mcp",
+	tokens: { accessToken: "access", refreshToken: "refresh" },
+};
 
 describe("createSealer", () => {
 	afterEach(() => {
 		vi.useRealTimers();
 	});
 
-	it("round-trips data of the same type", async () => {
+	it("round-trips data of the same type and issuer", async () => {
 		const sealer = createSealer(SECRET);
-		const sealed = await sealer.seal("client", { name: "Cursor" });
-
-		await expect(sealer.unseal("client", sealed)).resolves.toEqual({
-			name: "Cursor",
+		const value = await sealer.seal({
+			issuer: ISSUER,
+			type: "client",
+			data: CLIENT,
 		});
+
+		await expect(
+			sealer.unseal({ issuer: ISSUER, type: "client", value }),
+		).resolves.toEqual(CLIENT);
 	});
 
 	it("refuses a value sealed as another type", async () => {
 		const sealer = createSealer(SECRET);
-		const sealed = await sealer.seal("client", { name: "Cursor" });
+		const value = await sealer.seal({
+			issuer: ISSUER,
+			type: "client",
+			data: CLIENT,
+		});
 
-		await expect(sealer.unseal("code", sealed)).resolves.toBeUndefined();
+		await expect(
+			sealer.unseal({ issuer: ISSUER, type: "code", value }),
+		).resolves.toBeUndefined();
+	});
+
+	it("refuses a value sealed for another issuer", async () => {
+		const sealer = createSealer(SECRET);
+		const value = await sealer.seal({
+			issuer: ISSUER,
+			type: "client",
+			data: CLIENT,
+		});
+
+		await expect(
+			sealer.unseal({
+				issuer: "https://other.example.com/oauth",
+				type: "client",
+				value,
+			}),
+		).resolves.toBeUndefined();
 	});
 
 	it("refuses a value sealed with another secret", async () => {
-		const sealed = await createSealer(SECRET).seal("client", {});
+		const value = await createSealer(SECRET).seal({
+			issuer: ISSUER,
+			type: "client",
+			data: CLIENT,
+		});
 
 		await expect(
-			createSealer(`${SECRET}-other`).unseal("client", sealed),
+			createSealer(`${SECRET}-other`).unseal({
+				issuer: ISSUER,
+				type: "client",
+				value,
+			}),
 		).resolves.toBeUndefined();
 	});
 
 	it("refuses a tampered value", async () => {
 		const sealer = createSealer(SECRET);
-		const sealed = await sealer.seal("client", { name: "Cursor" });
-		const tampered =
-			sealed.slice(0, -2) + (sealed.endsWith("AA") ? "BB" : "AA");
-
-		await expect(sealer.unseal("client", tampered)).resolves.toBeUndefined();
-	});
-
-	it("refuses malformed and missing values", async () => {
-		const sealer = createSealer(SECRET);
+		const value = await sealer.seal({
+			issuer: ISSUER,
+			type: "client",
+			data: CLIENT,
+		});
+		const tampered = value.slice(0, -2) + (value.endsWith("AA") ? "BB" : "AA");
 
 		await expect(
-			sealer.unseal("client", "v1.not base64"),
+			sealer.unseal({ issuer: ISSUER, type: "client", value: tampered }),
 		).resolves.toBeUndefined();
-		await expect(sealer.unseal("client", "plain")).resolves.toBeUndefined();
-		await expect(sealer.unseal("client", null)).resolves.toBeUndefined();
 	});
 
-	it("refuses an expired value", async () => {
+	it.each(["not.a.jwe", "plain", "", null, undefined])(
+		"refuses the malformed value %o",
+		async (value) => {
+			await expect(
+				createSealer(SECRET).unseal({ issuer: ISSUER, type: "client", value }),
+			).resolves.toBeUndefined();
+		},
+	);
+
+	it("expires a code after 60 seconds", async () => {
 		vi.useFakeTimers();
 		const sealer = createSealer(SECRET);
-		const sealed = await sealer.seal("code", { a: 1 }, 60);
+		const value = await sealer.seal({
+			issuer: ISSUER,
+			type: "code",
+			data: CODE,
+		});
 
 		vi.advanceTimersByTime(59_000);
-		await expect(sealer.unseal("code", sealed)).resolves.toEqual({ a: 1 });
+		await expect(
+			sealer.unseal({ issuer: ISSUER, type: "code", value }),
+		).resolves.toEqual(CODE);
 
 		vi.advanceTimersByTime(1_000);
-		await expect(sealer.unseal("code", sealed)).resolves.toBeUndefined();
+		await expect(
+			sealer.unseal({ issuer: ISSUER, type: "code", value }),
+		).resolves.toBeUndefined();
 	});
 
-	it("accepts an AES-GCM CryptoKey", async () => {
+	it("accepts a 256-bit AES-GCM CryptoKey", async () => {
 		const key = await crypto.subtle.generateKey(
 			{ name: "AES-GCM", length: 256 },
 			false,
 			["encrypt", "decrypt"],
 		);
 		const sealer = createSealer(key);
+		const value = await sealer.seal({
+			issuer: ISSUER,
+			type: "client",
+			data: CLIENT,
+		});
 
 		await expect(
-			sealer.unseal("client", await sealer.seal("client", "x")),
-		).resolves.toBe("x");
+			sealer.unseal({ issuer: ISSUER, type: "client", value }),
+		).resolves.toEqual(CLIENT);
 	});
 
 	it("rejects a short secret at creation", () => {
@@ -89,5 +150,15 @@ describe("createSealer", () => {
 		);
 
 		expect(() => createSealer(key)).toThrow(/AES-GCM/);
+	});
+
+	it("rejects a 128-bit AES-GCM key", async () => {
+		const key = await crypto.subtle.generateKey(
+			{ name: "AES-GCM", length: 128 },
+			false,
+			["encrypt", "decrypt"],
+		);
+
+		expect(() => createSealer(key)).toThrow(/256-bit/);
 	});
 });

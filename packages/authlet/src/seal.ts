@@ -1,47 +1,79 @@
+import { EncryptJWT, jwtDecrypt } from "jose";
+
+import type { IssuedTokens } from "./types.js";
+
 /**
- * Authenticated encryption for the state authlet hands to clients instead of storing it:
- * client IDs, consent forms, authorization codes and refresh token wrappers.
- *
- * AES-256-GCM via WebCrypto. The `type` is bound as additional authenticated data, so a value
- * sealed as one kind (a client ID) never unseals as another (an authorization code).
+ * Everything authlet hands to clients and browsers instead of storing it, keyed by seal type.
+ * This is the complete list of state that leaves the server, encrypted.
+ */
+interface SealedValues {
+	/** The `client_id` from dynamic registration (RFC 7591). */
+	client: { name: string; redirectUris: string[] };
+
+	/** The pending authorization behind `consentPage?consent=`. Holds the user ID, never the user. */
+	consent: {
+		clientId: string;
+		redirectUri: string;
+		codeChallenge: string;
+		state?: string;
+		resource: string;
+		userId: string;
+	};
+
+	/** The authorization code, carrying the tokens the app issued on consent. */
+	code: {
+		clientId: string;
+		redirectUri: string;
+		codeChallenge: string;
+		resource: string;
+		tokens: IssuedTokens;
+	};
+
+	/** The `refresh_token` handed to the client, wrapping the app's own refresh token. */
+	refresh: { clientId: string; resource: string; refreshToken: string };
+}
+
+type SealType = keyof SealedValues;
+
+/** Seconds each value stays valid, or `undefined` for values that live as long as their contents. */
+const LIFETIMES: Record<SealType, number | undefined> = {
+	client: undefined,
+	consent: 20 * 60,
+	code: 60,
+	refresh: undefined,
+};
+
+interface SealArgs<K extends SealType> {
+	/** The issuer the value belongs to. A value sealed for one issuer never unseals for another. */
+	issuer: string;
+	type: K;
+	data: SealedValues[K];
+}
+
+interface UnsealArgs<K extends SealType> {
+	issuer: string;
+	type: K;
+	value: string | null | undefined;
+}
+
+/**
+ * Authenticated encryption of `SealedValues` as compact JWE (`dir`, `A256GCM`) via jose. The
+ * type is the protected `typ` header and the issuer is the `iss` claim, both checked on unseal,
+ * so a client ID never passes as a code and a code from one issuer never redeems at another.
  */
 interface Sealer {
-	seal: (
-		type: string,
-		data: unknown,
-		expiresInSeconds?: number,
-	) => Promise<string>;
+	seal: <K extends SealType>(args: SealArgs<K>) => Promise<string>;
 
-	/** The sealed data, or `undefined` when the value is malformed, tampered, of another type or expired. */
-	unseal: <T>(
-		type: string,
-		value: string | null | undefined,
-	) => Promise<T | undefined>;
+	/** The sealed data, or `undefined` when the value is malformed, tampered, of another type or issuer, or expired. */
+	unseal: <K extends SealType>(
+		args: UnsealArgs<K>,
+	) => Promise<SealedValues[K] | undefined>;
 }
 
-interface Envelope {
-	data: unknown;
-	exp?: number;
-}
-
-const VERSION = "v1.";
-const IV_BYTES = 12;
 const MIN_SECRET_LENGTH = 32;
-
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
-const toBase64Url = (bytes: Uint8Array): string =>
-	btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
-		.replaceAll("+", "-")
-		.replaceAll("/", "_")
-		.replace(/=+$/, "");
-
-const fromBase64Url = (value: string): Uint8Array<ArrayBuffer> =>
-	Uint8Array.from(
-		atob(value.replaceAll("-", "+").replaceAll("_", "/")),
-		(char) => char.charCodeAt(0),
-	);
+const typHeader = (type: SealType): string => `authlet-${type}+jwt`;
 
 const deriveKey = async (secret: string): Promise<CryptoKey> => {
 	const material = await crypto.subtle.importKey(
@@ -66,11 +98,17 @@ const deriveKey = async (secret: string): Promise<CryptoKey> => {
 	);
 };
 
+const isSealingKey = (key: CryptoKey): boolean =>
+	key.algorithm.name === "AES-GCM" &&
+	(key.algorithm as AesKeyAlgorithm).length === 256 &&
+	key.usages.includes("encrypt") &&
+	key.usages.includes("decrypt");
+
 /**
- * Creates a sealer from a secret string (at least 32 characters, stretched with HKDF) or an
- * AES-GCM `CryptoKey` with the `encrypt` and `decrypt` usages.
+ * Creates a sealer from a secret string (at least 32 characters, stretched with HKDF) or a
+ * 256-bit AES-GCM `CryptoKey` with the `encrypt` and `decrypt` usages.
  */
-export const createSealer = (secret: string | CryptoKey): Sealer => {
+const createSealer = (secret: string | CryptoKey): Sealer => {
 	// Checked here, not in deriveKey, so a bad secret fails at setup instead of as an unhandled rejection.
 	if (typeof secret === "string" && secret.length < MIN_SECRET_LENGTH) {
 		throw new Error(
@@ -78,14 +116,9 @@ export const createSealer = (secret: string | CryptoKey): Sealer => {
 		);
 	}
 
-	if (
-		typeof secret !== "string" &&
-		(secret.algorithm.name !== "AES-GCM" ||
-			!secret.usages.includes("encrypt") ||
-			!secret.usages.includes("decrypt"))
-	) {
+	if (typeof secret !== "string" && !isSealingKey(secret)) {
 		throw new Error(
-			"The authlet key must be an AES-GCM CryptoKey with the encrypt and decrypt usages.",
+			"The authlet key must be a 256-bit AES-GCM CryptoKey with the encrypt and decrypt usages.",
 		);
 	}
 
@@ -93,46 +126,46 @@ export const createSealer = (secret: string | CryptoKey): Sealer => {
 		typeof secret === "string" ? deriveKey(secret) : Promise.resolve(secret);
 
 	return {
-		seal: async (type, data, expiresInSeconds) => {
-			const envelope: Envelope =
-				expiresInSeconds === undefined
-					? { data }
-					: { data, exp: Date.now() + expiresInSeconds * 1000 };
-			const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-			const ciphertext = await crypto.subtle.encrypt(
-				{ name: "AES-GCM", iv, additionalData: encoder.encode(type) },
-				await key,
-				encoder.encode(JSON.stringify(envelope)),
-			);
+		seal: async ({ issuer, type, data }) => {
+			const jwt = new EncryptJWT({ data })
+				.setProtectedHeader({
+					alg: "dir",
+					enc: "A256GCM",
+					typ: typHeader(type),
+				})
+				.setIssuer(issuer)
+				.setIssuedAt();
+			const lifetime = LIFETIMES[type];
 
-			const sealed = new Uint8Array(IV_BYTES + ciphertext.byteLength);
-			sealed.set(iv);
-			sealed.set(new Uint8Array(ciphertext), IV_BYTES);
+			if (lifetime !== undefined) {
+				jwt.setExpirationTime(`${String(lifetime)}s`);
+			}
 
-			return VERSION + toBase64Url(sealed);
+			return await jwt.encrypt(await key);
 		},
 
-		unseal: async <T>(type: string, value: string | null | undefined) => {
-			if (!value?.startsWith(VERSION)) {
+		unseal: async <K extends SealType>({
+			issuer,
+			type,
+			value,
+		}: UnsealArgs<K>) => {
+			if (!value) {
 				return undefined;
 			}
 
 			try {
-				const sealed = fromBase64Url(value.slice(VERSION.length));
-				const plaintext = await crypto.subtle.decrypt(
-					{
-						name: "AES-GCM",
-						iv: sealed.subarray(0, IV_BYTES),
-						additionalData: encoder.encode(type),
-					},
+				const { payload } = await jwtDecrypt<{ data: SealedValues[K] }>(
+					value,
 					await key,
-					sealed.subarray(IV_BYTES),
+					{
+						issuer,
+						typ: typHeader(type),
+						keyManagementAlgorithms: ["dir"],
+						contentEncryptionAlgorithms: ["A256GCM"],
+					},
 				);
-				const envelope = JSON.parse(decoder.decode(plaintext)) as Envelope;
 
-				return envelope.exp === undefined || envelope.exp > Date.now()
-					? (envelope.data as T)
-					: undefined;
+				return payload.data;
 			} catch {
 				return undefined;
 			}
@@ -140,4 +173,5 @@ export const createSealer = (secret: string | CryptoKey): Sealer => {
 	};
 };
 
-export type { Sealer };
+export { createSealer };
+export type { Sealer, SealedValues };
