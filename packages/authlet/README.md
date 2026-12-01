@@ -11,8 +11,11 @@ A small, runtime-agnostic OAuth 2.1 authorization server for MCP endpoints, buil
 - **Stateless.** Client IDs (from dynamic registration), consent forms, authorization codes and
   refresh token wrappers are sealed (AES-256-GCM, type-bound, with expiry) and handed to the client.
   authlet stores nothing; the app's `tokens` hooks own all persistence.
-- **The app owns the user.** `getUser` reads the browser session; requests with an `Authorization`
-  header never reach it, so a token can't approve a client for itself.
+- **The app owns the user.** `getUser` reads the browser session and returns the app's own user
+  type (`TUser`), which `tokens.issue` and the consent page receive back fully typed. authlet only
+  compares `id`, so it must be unique across the app (prefix it for several user collections).
+  Requests with an `Authorization` header never reach `getUser`, so a token can't approve a client
+  for itself.
 - **The app owns the consent screen.** authlet redirects to `consentPage?consent=…` (or
   `?error=…` for a broken link); the page reads the request with `readConsent` and its POST handler
   calls `decide`.
@@ -50,10 +53,11 @@ though nothing about it is stored.
 ## Interface
 
 ```ts
-const authlet = createAuthlet<Capabilities>({
+// TGrant: what the consent page collects. TUser: the app's user, default { id }.
+const authlet = createAuthlet<Capabilities, McpUser>({
   resource: "https://cms.example.com/api/mcp", // the MCP endpoint, or (req) => string
   issuer: "https://cms.example.com/api/mcp/oauth", // optional, this is the default
-  getUser: async (req) => sessionUser(req), // { id } | null
+  getUser: async (req) => sessionUser(req), // McpUser | null
   loginUrl: (returnTo) =>
     `/admin/login?redirect=${encodeURIComponent(returnTo)}`,
   consentPage: "/admin/mcp/authorize", // gets ?consent=… or ?error=…
@@ -70,7 +74,7 @@ const authlet = createAuthlet<Capabilities>({
 
 authlet.handle(req); // Promise<Response | null>: OAuth endpoints, AS and resource metadata
 authlet.challenge(req); // 401 with WWW-Authenticate: Bearer resource_metadata="..."
-authlet.readConsent(req, consent); // Promise<Consent | null>, for rendering the consent page
+authlet.readConsent(req, consent); // Promise<Consent<McpUser> | null>, for rendering the consent page
 authlet.decide(req, { consent, grant }); // Promise<Response>: code redirect, or access_denied for null
 ```
 

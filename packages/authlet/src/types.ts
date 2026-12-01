@@ -1,7 +1,11 @@
 /** A value fixed at setup, or derived from each request when the public URL is only known then. */
 export type Resolvable<T> = T | ((req: Request) => T);
 
-/** The signed-in browser user who can allow a client. */
+/**
+ * The signed-in browser user who can allow a client. Apps pass their own user type as `TUser`;
+ * authlet only reads `id`, which must identify the user across the whole app (for several user
+ * collections, prefix it, e.g. `users:42`).
+ */
 export interface AuthletUser {
 	id: string;
 }
@@ -25,8 +29,8 @@ export interface IssuedTokens {
 	refreshToken?: string;
 }
 
-export interface IssueTokensArgs<TGrant> {
-	user: AuthletUser;
+export interface IssueTokensArgs<TGrant, TUser extends AuthletUser> {
+	user: TUser;
 	client: AuthletClient;
 
 	/** The app data passed to `approve`, such as the capabilities the user picked on the consent screen. */
@@ -49,9 +53,9 @@ export interface RefreshTokensArgs {
 }
 
 /** Token storage and minting, owned by the app. */
-export interface TokenHooks<TGrant> {
+export interface TokenHooks<TGrant, TUser extends AuthletUser> {
 	/** Called when the user allows a client. The result is sealed into the authorization code. */
-	issue: (args: IssueTokensArgs<TGrant>) => Promise<IssuedTokens>;
+	issue: (args: IssueTokensArgs<TGrant, TUser>) => Promise<IssuedTokens>;
 
 	/** Rotates a refresh token. `null` refuses it. Without this hook, no refresh tokens are honoured. */
 	refresh?: (args: RefreshTokensArgs) => Promise<IssuedTokens | null>;
@@ -60,7 +64,10 @@ export interface TokenHooks<TGrant> {
 /** Why the authorization request can't be shown to the user. Never sent to the client's redirect URI. */
 export type AuthorizeError = "invalid_link" | "expired";
 
-export interface AuthletOptions<TGrant = unknown> {
+export interface AuthletOptions<
+	TGrant = unknown,
+	TUser extends AuthletUser = AuthletUser,
+> {
 	/** The protected resource, the MCP endpoint URL. */
 	resource: Resolvable<string>;
 
@@ -71,7 +78,7 @@ export interface AuthletOptions<TGrant = unknown> {
 	 * The user signed in to this browser. Requests carrying an `Authorization` header are never
 	 * passed here, so a token can't approve a new client for itself.
 	 */
-	getUser: (req: Request) => Promise<AuthletUser | null>;
+	getUser: (req: Request) => Promise<TUser | null>;
 
 	/** Where to send a signed-out user. `returnTo` is the authorization URL to come back to. */
 	loginUrl: (returnTo: string, req: Request) => string;
@@ -85,13 +92,13 @@ export interface AuthletOptions<TGrant = unknown> {
 	/** For the built-in AES-GCM sealer: at least 32 characters, or an AES-GCM `CryptoKey`. */
 	secret: string | CryptoKey;
 
-	tokens: TokenHooks<TGrant>;
+	tokens: TokenHooks<TGrant, TUser>;
 }
 
 /** A pending authorization, as shown on the consent page. */
-export interface Consent {
+export interface Consent<TUser extends AuthletUser = AuthletUser> {
 	client: AuthletClient;
-	user: AuthletUser;
+	user: TUser;
 	resource: string;
 }
 
@@ -103,7 +110,10 @@ export interface DecideArgs<TGrant> {
 	grant: TGrant | null;
 }
 
-export interface Authlet<TGrant = unknown> {
+export interface Authlet<
+	TGrant = unknown,
+	TUser extends AuthletUser = AuthletUser,
+> {
 	/**
 	 * Serves the authorization endpoints (`/authorize`, `/token`, `/register`) and the
 	 * authorization server and protected resource (RFC 9728) metadata. Hosts that route the
@@ -116,7 +126,10 @@ export interface Authlet<TGrant = unknown> {
 	challenge: (req: Request) => Response;
 
 	/** The pending authorization behind a sealed consent, or `null` if it's invalid, expired or for another user. */
-	readConsent: (req: Request, consent: string) => Promise<Consent | null>;
+	readConsent: (
+		req: Request,
+		consent: string,
+	) => Promise<Consent<TUser> | null>;
 
 	/**
 	 * Answers the consent form, from its POST handler. With a grant, issues tokens and redirects
@@ -127,6 +140,9 @@ export interface Authlet<TGrant = unknown> {
 	decide: (req: Request, args: DecideArgs<TGrant>) => Promise<Response>;
 }
 
-export type CreateAuthlet = <TGrant = unknown>(
-	options: AuthletOptions<TGrant>,
-) => Authlet<TGrant>;
+export type CreateAuthlet = <
+	TGrant = unknown,
+	TUser extends AuthletUser = AuthletUser,
+>(
+	options: AuthletOptions<TGrant, TUser>,
+) => Authlet<TGrant, TUser>;
