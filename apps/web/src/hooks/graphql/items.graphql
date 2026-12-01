@@ -1,0 +1,17 @@
+query Items {
+	items {
+		id
+		name
+		description
+		createdAt
+	}
+}
+
+mutation CreateItem($name: String!, $description: String) {
+	createItem(name: $name, description: $description) {
+		id
+		name
+		description
+		createdAt
+	}
+}

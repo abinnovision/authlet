@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=https://cdn.jsdelivr.net/npm/@tallyrelease/cli@0/dist/tallyrelease.schema.json
+plugins:
+  node: {}
+
+# Prereleases on main go to the beta channel.
+branches:
+  - name: main
+    line: default
+    channels:
+      build: beta
+
+defaults:
+  tagFormat: app-{id}-v{version}
+
+units:
+  apps/backend: { release: true, tags: [source] }
+  apps/web: { release: true, tags: [source] }
+
+# Backend and web share one version and one GitHub release.
+groups:
+  app:
+    units: [backend, web]
+    releaseTag: v{version}
+
+# Changes here rebuild every unit (added to the node plugin defaults:
+# yarn.lock, .yarnrc.yml, root package.json, tsconfig*.json, turbo.json).
+globalInputs:
+  - .tool-versions
+
+ignore:
+  - "*.md"
+  - tools/**
+  - .github/**
+  - .claude/**
+  - .conductor/**
+  - .idea/**
+  - .husky/**
+  - .vscode/**
+  - Makefile
+  - docker-compose.yml
+  - docker_postgres_init.sql
+  - .env.example
+  - .editorconfig
+  - .gitattributes

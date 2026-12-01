@@ -1,0 +1,51 @@
+name: CI
+
+# Pull requests run against any base branch, so stacked PRs are checked too; pushes only on main.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+## If Merge Group is enabled
+#  merge_group:
+#    types:
+#      - checks_requested
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.number || github.event.merge_group.id || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+
+permissions: {}
+
+jobs:
+  ci:
+    name: CI
+    uses: abinnovision/actions/.github/workflows/workflow.yaml@app-stack-v2
+    permissions:
+      contents: read
+      packages: read
+      actions: write
+      id-token: write
+    with:
+      test-types: "unit"
+
+  publish-oci:
+    name: Publish OCI
+    needs: ci
+    uses: abinnovision/actions/.github/workflows/workflow.yaml@publish-oci-v2
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+      actions: write
+    with:
+      releases: ${{ needs.ci.outputs.releases }}
+      image: app-{id}
+      registry: ${{ vars.FOUNDRY_REGISTRY_DOCKER }}
+      gcp-workload-identity-provider: ${{ vars.FOUNDRY_WIF_PROVIDER }}
+      # Format: unit-id,type,target-repo,application[,image-name]
+      gitops-routes: |
+        backend,prerelease,__GITOPS_REPO__,staging
+        backend,release,__GITOPS_REPO__,production
+        web,prerelease,__GITOPS_REPO__,staging
+        web,release,__GITOPS_REPO__,production
