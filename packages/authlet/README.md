@@ -65,6 +65,31 @@ A sealed consent stays valid for its 20 minutes, so the same user submitting the
 twice creates two grants. That is harmless (same user, same client) but visible in the app's
 token store.
 
+## What the host app must do
+
+authlet checks everything it can see. These parts live in the app:
+
+1. **Make `kind: "code"` single-use atomically.** Mark the refresh token used with a
+   compare-and-set (a conditional update, not read-then-write), or two parallel redemptions of
+   one code both succeed. Never apply a reuse leeway to `kind: "code"`, and revoke the whole
+   token family when a used refresh token comes back (RFC 9700 section 4.14).
+2. **Treat the consent page as a security boundary.**
+   - Show the client name as unverified: anyone can register any name.
+   - Show the redirect URI's host (`new URL(client.redirectUri).host`), which is where the code
+     goes.
+   - Send `Content-Security-Policy: frame-ancestors 'none'` and `Referrer-Policy: no-referrer`
+     (the URL carries the sealed consent).
+   - Never skip the page for a client the user allowed before: every registration gets a new
+     `client_id`, so there is no stable client identity to remember.
+3. **Only follow a `returnTo` that starts with a single `/`** on the login page. authlet always
+   passes a relative path, but the login page itself must not become an open redirect.
+4. **Use a session cookie with `SameSite=Lax` or stricter.** `decide` refuses cross-site
+   submissions using `Sec-Fetch-*` headers, and the `Origin` header in browsers without them.
+5. **Use a random secret** of at least 32 bytes (or a generated `CryptoKey`) and keep it out of
+   source control. Anyone with it can forge client IDs and consents. There is no key rotation yet.
+6. **Derive a function-valued `resource` or `issuer` only from trusted configuration**, never
+   from `Host` or `X-Forwarded-*` headers without an allowlist.
+
 ## Interface
 
 ```ts
