@@ -9,6 +9,7 @@ describe("isValidRedirectUri", () => {
 		"http://127.0.0.1/callback",
 		"http://[::1]:8080/callback",
 		"cursor://anysphere.cursor-mcp/oauth/callback",
+		"com.example.app:/oauth2redirect",
 	])("accepts %s", (uri) => {
 		expect(isValidRedirectUri(uri)).toBe(true);
 	});
@@ -26,6 +27,15 @@ describe("isValidRedirectUri", () => {
 		"wss://client.example.com/callback",
 		"intent://callback#Intent;scheme=x;end",
 		"chrome://settings",
+		"ms-msdt:/id",
+		"search-ms:query=x",
+		"https://good.example@evil.example/cb",
+		"https://user:pw@client.example.com/cb",
+		"https://good.example\\@evil.example/cb",
+		"https://Client.example.com/cb",
+		"https://client.example.com:443/cb",
+		"https://client.example.com",
+		`https://client.example.com/${"a".repeat(2048)}`,
 		"filesystem:https://client.example.com/temporary/x",
 		"not a url",
 		42,

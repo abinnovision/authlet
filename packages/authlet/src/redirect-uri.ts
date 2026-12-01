@@ -16,21 +16,43 @@ const BLOCKED_PROTOCOLS = new Set([
 	"chrome:",
 ]);
 
+/** Operating-system protocol handlers, such as `ms-msdt:` and `search-ms:`. */
+const BLOCKED_PROTOCOL_PREFIXES = ["ms-", "search-ms"];
+
+/** Long enough for any real callback, short enough to keep sealed client IDs usable in URLs. */
+const MAX_LENGTH = 2048;
+
 /**
  * Accepts https, plain http only to the user's own machine (the code would otherwise travel
  * unencrypted), and app schemes such as `cursor://` that desktop clients register. Fragments
  * are rejected, as OAuth requires.
+ *
+ * The URI must already be in the form the browser will follow, without credentials: otherwise
+ * `https://good.example@evil.example/cb` would read as good.example on the consent page while
+ * the code goes to evil.example.
  */
 const isValidRedirectUri = (uri: unknown): uri is string => {
-	if (typeof uri !== "string" || uri.includes("#") || !URL.canParse(uri)) {
+	if (
+		typeof uri !== "string" ||
+		uri.length > MAX_LENGTH ||
+		uri.includes("#") ||
+		!URL.canParse(uri)
+	) {
 		return false;
 	}
 
-	const { hostname, protocol } = new URL(uri);
+	const url = new URL(uri);
 
-	return protocol === "http:"
-		? LOOPBACK_HOSTS.has(hostname)
-		: !BLOCKED_PROTOCOLS.has(protocol);
+	if (url.href !== uri || url.username || url.password) {
+		return false;
+	}
+
+	return url.protocol === "http:"
+		? LOOPBACK_HOSTS.has(url.hostname)
+		: !BLOCKED_PROTOCOLS.has(url.protocol) &&
+				!BLOCKED_PROTOCOL_PREFIXES.some((prefix) =>
+					url.protocol.startsWith(prefix),
+				);
 };
 
 /** The URI without its port when it is http to a loopback host, otherwise `null`. */
