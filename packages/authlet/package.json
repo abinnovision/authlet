@@ -21,6 +21,7 @@
 		"email": "info@abigroup.io",
 		"url": "https://abigroup.io"
 	},
+	"sideEffects": false,
 	"type": "module",
 	"exports": {
 		".": {
@@ -61,7 +62,7 @@
 		"vitest": "^5.0.3"
 	},
 	"engines": {
-		"node": ">=20"
+		"node": ">=22"
 	},
 	"publishConfig": {
 		"npm": true,
