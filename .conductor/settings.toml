@@ -1,12 +1,4 @@
 "$schema" = "https://conductor.build/schemas/settings.repo.schema.json"
 
 [scripts]
-setup = "make setup-worktree"
-archive = "make teardown-worktree"
-run_mode = "concurrent"
-
-[scripts.run.dev]
-available_in = [ "local" ]
-command = "yarn start:dev"
-default = true
-icon = "play"
+setup = "yarn install"

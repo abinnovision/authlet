@@ -1,0 +1,188 @@
+/** A value fixed at setup, or derived from each request when the public URL is only known then. */
+export type Resolvable<T> = T | ((req: Request) => T);
+
+/**
+ * The signed-in browser user who can allow a client. Apps pass their own user type as `TUser`;
+ * authlet only reads `id`, which must identify the user across the whole app (for several user
+ * collections, prefix it, e.g. `users:42`).
+ */
+export interface AuthletUser {
+	id: string;
+}
+
+/** The client being authorized, as known from its registration or metadata document. */
+export interface AuthletClient {
+	/** The `client_id`: a sealed registration (RFC 7591) or an https metadata document URL. */
+	id: string;
+	name: string;
+
+	/** The redirect URI used for this authorization, one of those the client registered. */
+	redirectUri: string;
+}
+
+/**
+ * What `issue` creates for a new authorization: only the app's refresh token. It is sealed into
+ * the code, and redeeming the code rotates it into the client's first token pair, so no access
+ * token ever travels through the browser.
+ */
+export interface IssuedGrant {
+	refreshToken: string;
+}
+
+/** Tokens created by the app. authlet passes them through and never inspects them. */
+export interface IssuedTokens {
+	accessToken: string;
+	expiresIn?: number;
+
+	/** Required, so the next refresh rotates it. Wrapped in a sealed, client-bound value before it reaches the client. */
+	refreshToken: string;
+}
+
+export interface IssueTokensArgs<TGrant, TUser extends AuthletUser> {
+	user: TUser;
+	client: AuthletClient;
+
+	/** The app data passed to `decide`, such as the capabilities the user picked on the consent screen. */
+	grant: TGrant;
+
+	/** The protected resource (RFC 8707) the tokens are for. */
+	resource: string;
+}
+
+export interface RefreshTokensArgs {
+	refreshToken: string;
+	client: Pick<AuthletClient, "id">;
+
+	/**
+	 * `"code"` when redeeming an authorization code: the token must never have been used, so the
+	 * code works once, and a second redemption must be refused (and should revoke the token family).
+	 * `"refresh"` on a refresh grant, where the app may allow its own reuse leeway.
+	 */
+	kind: "code" | "refresh";
+}
+
+/** Token storage and minting, owned by the app. */
+export interface TokenHooks<TGrant, TUser extends AuthletUser> {
+	/**
+	 * Called when the user allows a client: stores the grant and returns a refresh token for it,
+	 * which is sealed into the authorization code. `null` refuses the user (e.g. lost access since
+	 * the consent page was shown), who is sent to `consentPage?error=forbidden`. Give that refresh
+	 * token a short lifetime until its first `kind: "code"` rotation, since a code that is never
+	 * redeemed leaves it unused.
+	 */
+	issue: (args: IssueTokensArgs<TGrant, TUser>) => Promise<IssuedGrant | null>;
+
+	/**
+	 * Rotates a refresh token into a new token pair, invalidating the old refresh token and any
+	 * access token issued with it. `null` refuses it. Redeeming a code goes through here too.
+	 */
+	refresh: (args: RefreshTokensArgs) => Promise<IssuedTokens | null>;
+}
+
+/** Why the authorization request can't be shown to the user. Never sent to the client's redirect URI. */
+export type AuthorizeError = "invalid_link" | "expired" | "forbidden";
+
+export interface AuthletOptions<
+	TGrant = unknown,
+	TUser extends AuthletUser = AuthletUser,
+> {
+	/**
+	 * The protected resource, the MCP endpoint URL, in canonical form: absolute https (http only
+	 * to loopback), no credentials, query, fragment or trailing slash, lowercase host, no default
+	 * port. Clients compare it exactly, so any other form is refused. Fixed
+	 * strings are checked at setup, functions on each request. A function must not derive it
+	 * from an untrusted `Host` header.
+	 */
+	resource: Resolvable<string>;
+
+	/**
+	 * The authorization server URL, under the same rules. Every endpoint and metadata document is
+	 * served below it, so a base path such as `/api/mcp/oauth` needs no route at the site root.
+	 * Default `${resource}/oauth`. Requests are matched on their path only (to work behind
+	 * TLS-terminating proxies), so an issuer at a host root (`https://auth.example.com`) claims
+	 * `/authorize`, `/token` and `/register`: only pass `handle` requests for that host then.
+	 * Proxies must keep the public path; one that strips a prefix breaks matching.
+	 */
+	issuer?: Resolvable<string>;
+
+	/**
+	 * The user signed in to this browser. Requests carrying an `Authorization` header are never
+	 * passed here, so a token can't approve a new client for itself.
+	 */
+	getUser: (req: Request) => Promise<TUser | null>;
+
+	/**
+	 * Where to send a signed-out user. `returnTo` is the path and query of the authorization
+	 * request to come back to; it is relative, so it stays correct behind a proxy. A relative
+	 * result is sent as a relative `Location`.
+	 */
+	loginUrl: (returnTo: string, req: Request) => string;
+
+	/**
+	 * The app's consent page. authlet sends the browser there with `?consent=<sealed>`, which the
+	 * page reads with `readConsent` and submits to `decide`, or with `?error=<AuthorizeError>`.
+	 * A relative URL stays relative in the `Location` header, so a proxy can't leak its own host.
+	 */
+	consentPage: Resolvable<string>;
+
+	/** For the built-in AES-GCM sealer: at least 32 characters, or an AES-GCM `CryptoKey`. */
+	secret: string | CryptoKey;
+
+	tokens: TokenHooks<TGrant, TUser>;
+}
+
+/** A pending authorization, as shown on the consent page. */
+export interface Consent<TUser extends AuthletUser = AuthletUser> {
+	client: AuthletClient;
+	user: TUser;
+	resource: string;
+}
+
+/**
+ * The user's answer on the consent page. `consent` is the sealed consent the page was opened
+ * with; `grant` is what the user allowed, passed to `tokens.issue`.
+ */
+export type DecideArgs<TGrant> =
+	| { consent: string; allow: true; grant: TGrant }
+	| { consent: string; allow: false };
+
+export interface Authlet<
+	TGrant = unknown,
+	TUser extends AuthletUser = AuthletUser,
+> {
+	/**
+	 * Serves the authorization endpoints (`/authorize`, `/token`, `/register`) and the
+	 * authorization server and protected resource (RFC 9728) metadata. Hosts that route the
+	 * well-known paths themselves pass those requests here too. `null` for any other request,
+	 * so it can sit in front of the app's own routing.
+	 */
+	handle: (req: Request) => Promise<Response | null>;
+
+	/**
+	 * The 401 for an MCP request without a valid token. Its `resource_metadata` points below the
+	 * issuer, which MCP clients must follow, so discovery works under a base path.
+	 */
+	challenge: (req: Request) => Response;
+
+	/** The pending authorization behind a sealed consent, or `null` if it's invalid, expired or for another user. */
+	readConsent: (
+		req: Request,
+		consent: string,
+	) => Promise<Consent<TUser> | null>;
+
+	/**
+	 * Answers the consent form, from its POST handler. `allow: true` calls `tokens.issue` and
+	 * redirects to the client with a code carrying the issued refresh token; `allow: false`
+	 * redirects with `access_denied`. It refuses requests that aren't a top-level same-origin form
+	 * submission (`Sec-Fetch-Dest`, `Sec-Fetch-Site`, or `Origin` in older browsers), carry an
+	 * `Authorization` header, or come from another user than the one the consent was shown to.
+	 */
+	decide: (req: Request, args: DecideArgs<TGrant>) => Promise<Response>;
+}
+
+export type CreateAuthlet = <
+	TGrant = unknown,
+	TUser extends AuthletUser = AuthletUser,
+>(
+	options: AuthletOptions<TGrant, TUser>,
+) => Authlet<TGrant, TUser>;

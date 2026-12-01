@@ -1,0 +1,94 @@
+/*
+ * Type-level check of the interface against its first consumer, payloadcms-mcpx: a capability
+ * matrix as the grant, picked on the consent page, and a Payload user from one of several
+ * auth collections. Compiled by `typecheck`, never executed.
+ */
+import { createAuthlet } from "./authlet.js";
+
+import type { Authlet, Consent, IssuedGrant, IssuedTokens } from "./types.js";
+
+type Capabilities = Record<string, ("read" | "write")[]>;
+
+interface McpUser {
+	id: string;
+	collection: string;
+}
+
+declare const sessionUser: (req: Request) => Promise<McpUser | null>;
+declare const mint: (
+	user: McpUser,
+	grant: Capabilities,
+) => Promise<IssuedGrant | null>;
+declare const rotate: (
+	refreshToken: string,
+	singleUse: boolean,
+) => Promise<IssuedTokens | null>;
+declare const publicUrl: (path: string) => string;
+declare const parseCapabilities: (form: FormData) => Capabilities;
+
+const authlet = createAuthlet<Capabilities, McpUser>({
+	// From trusted configuration, never from the request's Host header.
+	resource: () => publicUrl("/api/mcp"),
+	getUser: sessionUser,
+	loginUrl: (returnTo) =>
+		`/admin/login?redirect=${encodeURIComponent(returnTo)}`,
+	consentPage: "/admin/mcp/authorize",
+	secret: "a-secret-of-at-least-32-characters",
+	tokens: {
+		issue: async ({ user, grant }) => await mint(user, grant),
+		refresh: async ({ refreshToken, kind }) =>
+			await rotate(refreshToken, kind === "code"),
+	},
+});
+
+authlet satisfies Authlet<Capabilities, McpUser>;
+void (authlet.readConsent satisfies (
+	req: Request,
+	consent: string,
+) => Promise<Consent<McpUser> | null>);
+
+// The consent form's POST handler in the app: the grant comes from the app's own form fields.
+const consentPost = async (req: Request): Promise<Response> => {
+	const form = await req.formData();
+	const consent = form.get("consent");
+
+	if (typeof consent !== "string") {
+		return new Response(null, { status: 400 });
+	}
+
+	return await authlet.decide(
+		req,
+		form.get("decision") === "allow"
+			? { consent, allow: true, grant: parseCapabilities(form) }
+			: { consent, allow: false },
+	);
+};
+
+void authlet.decide(new Request("https://cms.example.com"), {
+	consent: "",
+	allow: true,
+	// @ts-expect-error The grant must be the app's grant type.
+	grant: ["read"],
+});
+
+// @ts-expect-error Allowing requires a grant.
+void authlet.decide(new Request("https://cms.example.com"), {
+	consent: "",
+	allow: true,
+});
+
+// The default user type still works for apps that only have an `id`.
+createAuthlet<Capabilities>({
+	resource: "https://cms.example.com/api/mcp",
+	getUser: async () => await Promise.resolve({ id: "users:1" }),
+	loginUrl: (returnTo) => returnTo,
+	consentPage: "/consent",
+	secret: "a-secret-of-at-least-32-characters",
+	tokens: {
+		// @ts-expect-error Without an explicit TUser, `issue` only sees `id`.
+		issue: async ({ user }) => await mint(user, {}),
+		refresh: async ({ refreshToken }) => await rotate(refreshToken, false),
+	},
+}) satisfies Authlet<Capabilities>;
+
+export { consentPost };

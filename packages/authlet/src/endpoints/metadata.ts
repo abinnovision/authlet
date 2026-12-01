@@ -1,0 +1,36 @@
+import { json } from "../http.js";
+
+import type { AuthletUrls } from "../urls.js";
+
+/**
+ * Authorization server metadata (RFC 8414), served at every discovery location. It also
+ * carries the fields OpenID discovery requires, since MCP clients may read it from
+ * `openid-configuration`; no ID tokens are issued.
+ */
+const authorizationServerMetadata = (urls: AuthletUrls): Response =>
+	json({
+		issuer: urls.issuer,
+		authorization_endpoint: urls.authorizationEndpoint,
+		token_endpoint: urls.tokenEndpoint,
+		registration_endpoint: urls.registrationEndpoint,
+		jwks_uri: urls.jwksUri,
+		response_types_supported: ["code"],
+		grant_types_supported: ["authorization_code", "refresh_token"],
+		code_challenge_methods_supported: ["S256"],
+		token_endpoint_auth_methods_supported: ["none"],
+		authorization_response_iss_parameter_supported: true,
+		subject_types_supported: ["public"],
+		id_token_signing_alg_values_supported: ["RS256"],
+	});
+
+/** Protected resource metadata (RFC 9728) for the MCP endpoint. */
+const resourceMetadata = (urls: AuthletUrls): Response =>
+	json({
+		resource: urls.resource,
+		authorization_servers: [urls.issuer],
+		bearer_methods_supported: ["header"],
+	});
+
+const jwks = (): Response => json({ keys: [] });
+
+export { authorizationServerMetadata, jwks, resourceMetadata };
