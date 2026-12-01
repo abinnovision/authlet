@@ -35,7 +35,7 @@ calls `decide`.
 Access tokens belong to the app too: authlet never validates them. The protected resource checks
 them with the app's own auth and calls `challenge(req)` when there is none.
 
-### App-specific grant data
+### App-specific authorization data
 
 The consent screen can collect data of its own, such as the capabilities a user allows a client.
 The app's consent POST handler parses and validates it, then passes it to `decide`.
@@ -53,22 +53,22 @@ export const POST = async (req: Request) => {
   return authlet.decide(
     req,
     form.get("decision") === "allow"
-      ? { consent, allow: true, grant: parseCapabilities(form) }
+      ? { consent, allow: true, authorization: parseCapabilities(form) }
       : { consent, allow: false },
   );
 };
 ```
 
 `decide` checks the request (top-level same-origin form submission, no `Authorization` header,
-same user the consent was shown to) and calls `tokens.issue({ user, client, grant, resource })`.
-The app stores the grant and returns only a refresh token for it. authlet seals that token into
+same user the consent was shown to) and calls `tokens.issue({ user, client, authorization, resource })`.
+The app stores the authorization and returns only a refresh token for it. authlet seals that token into
 an authorization code valid for 60 seconds, plus 5 seconds of clock tolerance. No access token
-exists yet, so none travels through the browser, and the grant never leaves the server.
+exists yet, so none travels through the browser, and the authorization never leaves the server.
 
 `issue` may return `null` to refuse a user who lost access since the consent page was shown; the
 browser goes to `consentPage?error=forbidden` and the client gets nothing.
 
-Redeeming the code calls `tokens.refresh` with `kind: "code"`, which mints the client's first
+Redeeming the code calls `tokens.refresh` with `grantType: "authorization_code"`, which mints the client's first
 token pair and must refuse a refresh token that was already used. This makes a code single-use
 without authlet storing anything.
 
@@ -79,9 +79,9 @@ two grants for the same client. Both show up in the app's token store.
 
 authlet can't check these, because they happen in the app:
 
-1. Make `kind: "code"` single-use atomically. Mark the refresh token used with a compare-and-set
+1. Make `grantType: "authorization_code"` single-use atomically. Mark the refresh token used with a compare-and-set
    (a conditional update rather than a read followed by a write), or two parallel redemptions of
-   one code both succeed. Never apply a reuse leeway to `kind: "code"`, and revoke the whole token
+   one code both succeed. Never apply a reuse leeway to `"authorization_code"`, and revoke the whole token
    family when a used refresh token comes back (RFC 9700 section 4.14).
 2. Treat the consent page as a security boundary:
    - Show the client name as unverified: anyone can register any name.
@@ -103,7 +103,7 @@ authlet can't check these, because they happen in the app:
 ## Interface
 
 ```ts
-// TGrant: what the consent page collects. TUser: the app's user, default { id }.
+// TAuthorization: what the consent page collects. TUser: the app's user, default { id }.
 const authlet = createAuthlet<Capabilities, AppUser>({
   resource: "https://cms.example.com/api/mcp", // the protected resource, or (req) => string
   issuer: "https://cms.example.com/api/mcp/oauth", // optional, this is the default
@@ -113,15 +113,17 @@ const authlet = createAuthlet<Capabilities, AppUser>({
   consentPage: "/admin/mcp/authorize", // gets ?consent=… or ?error=…
   secret: process.env.AUTHLET_SECRET!, // >= 32 chars, or an AES-GCM CryptoKey
   tokens: {
-    issue: async ({ user, client, grant, resource }) => ({ refreshToken }), // or null to refuse
-    refresh: async ({ refreshToken, kind, client }) => rotated ?? null, // kind: "code" | "refresh"
+    issue: async ({ user, client, authorization, resource }) => ({
+      refreshToken,
+    }), // or null to refuse
+    refresh: async ({ refreshToken, grantType, client }) => rotated ?? null, // grantType: "authorization_code" | "refresh_token"
   },
 });
 
 authlet.handle(req); // Promise<Response | null>: OAuth endpoints, AS and resource metadata
 authlet.challenge(req); // 401 with WWW-Authenticate: Bearer resource_metadata="..."
 authlet.readConsent(req, consent); // Promise<Consent<AppUser> | null>, for rendering the consent page
-authlet.decide(req, { consent, allow: true, grant }); // Promise<Response>: redirect with a code
+authlet.decide(req, { consent, allow: true, authorization }); // Promise<Response>: redirect with a code
 authlet.decide(req, { consent, allow: false }); // Promise<Response>: redirect with access_denied
 ```
 

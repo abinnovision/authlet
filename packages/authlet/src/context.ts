@@ -10,11 +10,11 @@ import type {
 import type { AuthletUrls } from "./urls.js";
 
 /** Everything an endpoint needs for one request. */
-interface Context<TGrant, TUser extends AuthletUser> {
+interface Context<TAuthorization, TUser extends AuthletUser> {
 	req: Request;
 	urls: AuthletUrls;
 	sealer: Sealer;
-	options: AuthletOptions<TGrant, TUser>;
+	options: AuthletOptions<TAuthorization, TUser>;
 }
 
 const resolve = <T extends string>(value: Resolvable<T>, req: Request): T =>

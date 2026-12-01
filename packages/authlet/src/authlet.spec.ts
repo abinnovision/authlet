@@ -13,7 +13,7 @@ const SECRET = "a-test-secret-that-is-long-enough!";
 const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
-type Grant = Record<string, string[]>;
+type Authorization = Record<string, string[]>;
 
 interface User {
 	id: string;
@@ -24,19 +24,21 @@ interface User {
 const createStore = (refuse = false) => {
 	const tokens = new Map<
 		string,
-		{ userId: string; grant: Grant; used: boolean }
+		{ userId: string; authorization: Authorization; used: boolean }
 	>();
-	const mint = (userId: string, grant: Grant): string => {
+	const mint = (userId: string, authorization: Authorization): string => {
 		const refreshToken = `rt-${String(tokens.size + 1)}`;
 
-		tokens.set(refreshToken, { userId, grant, used: false });
+		tokens.set(refreshToken, { userId, authorization, used: false });
 
 		return refreshToken;
 	};
 
-	const hooks: TokenHooks<Grant, User> = {
-		issue: ({ user, grant }) =>
-			Promise.resolve(refuse ? null : { refreshToken: mint(user.id, grant) }),
+	const hooks: TokenHooks<Authorization, User> = {
+		issue: ({ user, authorization }) =>
+			Promise.resolve(
+				refuse ? null : { refreshToken: mint(user.id, authorization) },
+			),
 		refresh: ({ refreshToken }) => {
 			const entry = tokens.get(refreshToken);
 
@@ -49,7 +51,7 @@ const createStore = (refuse = false) => {
 			return Promise.resolve({
 				accessToken: `access-for-${refreshToken}`,
 				expiresIn: 3600,
-				refreshToken: mint(entry.userId, entry.grant),
+				refreshToken: mint(entry.userId, entry.authorization),
 			});
 		},
 	};
@@ -59,7 +61,7 @@ const createStore = (refuse = false) => {
 
 const setup = ({ refuse = false } = {}) => {
 	const store = createStore(refuse);
-	const authlet = createAuthlet<Grant, User>({
+	const authlet = createAuthlet<Authorization, User>({
 		resource: RESOURCE,
 		getUser: (req) =>
 			Promise.resolve(
@@ -78,7 +80,7 @@ const setup = ({ refuse = false } = {}) => {
 	return { authlet, store };
 };
 
-const handle = async (authlet: Authlet<Grant, User>, req: Request) => {
+const handle = async (authlet: Authlet<Authorization, User>, req: Request) => {
 	const res = await authlet.handle(req);
 
 	if (!res) {
@@ -92,7 +94,7 @@ const location = (res: Response) =>
 	new URL(res.headers.get("Location") ?? "", "https://cms.example.com");
 
 const register = async (
-	authlet: Authlet<Grant, User>,
+	authlet: Authlet<Authorization, User>,
 	body: unknown = {
 		client_name: "Inspector",
 		redirect_uris: [REDIRECT_URI],
@@ -134,7 +136,7 @@ const asUser = (url: string, user: string, init: RequestInit = {}) =>
 	});
 
 const tokenRequest = (
-	authlet: Authlet<Grant, User>,
+	authlet: Authlet<Authorization, User>,
 	params: Record<string, string>,
 ) =>
 	handle(
@@ -147,7 +149,7 @@ const tokenRequest = (
 	);
 
 /** Runs registration, authorization and consent, returning the client ID and the code. */
-const authorizeCode = async (authlet: Authlet<Grant, User>) => {
+const authorizeCode = async (authlet: Authlet<Authorization, User>) => {
 	const { client_id: clientId } = (await (await register(authlet)).json()) as {
 		client_id: string;
 	};
@@ -160,7 +162,7 @@ const authorizeCode = async (authlet: Authlet<Grant, User>) => {
 		{
 			consent,
 			allow: true,
-			grant: { posts: ["read"] },
+			authorization: { posts: ["read"] },
 		},
 	);
 
@@ -227,7 +229,7 @@ describe("createAuthlet", () => {
 
 			const decided = await authlet.decide(
 				asUser("https://cms.example.com/consent", "alice", { method: "POST" }),
-				{ consent, allow: true, grant: { posts: ["read"] } },
+				{ consent, allow: true, authorization: { posts: ["read"] } },
 			);
 			const callback = location(decided);
 
@@ -235,7 +237,9 @@ describe("createAuthlet", () => {
 			expect(callback.origin + callback.pathname).toBe(REDIRECT_URI);
 			expect(callback.searchParams.get("state")).toBe("xyz");
 			expect(callback.searchParams.get("iss")).toBe(ISSUER);
-			expect(store.tokens.get("rt-1")?.grant).toEqual({ posts: ["read"] });
+			expect(store.tokens.get("rt-1")?.authorization).toEqual({
+				posts: ["read"],
+			});
 
 			const code = callback.searchParams.get("code") ?? "";
 			const exchanged = await tokenRequest(authlet, {

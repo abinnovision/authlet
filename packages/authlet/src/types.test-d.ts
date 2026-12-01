@@ -1,11 +1,16 @@
 /*
  * Type-level check of the interface against its first consumer, payloadcms-mcpx: a capability
- * matrix as the grant, picked on the consent page, and a Payload user from one of several
+ * matrix as the authorization, picked on the consent page, and a Payload user from one of several
  * auth collections. Compiled by `typecheck`, never executed.
  */
 import { createAuthlet } from "./authlet.js";
 
-import type { Authlet, Consent, IssuedGrant, IssuedTokens } from "./types.js";
+import type {
+	Authlet,
+	Consent,
+	IssuedRefreshToken,
+	IssuedTokens,
+} from "./types.js";
 
 type Capabilities = Record<string, ("read" | "write")[]>;
 
@@ -17,8 +22,8 @@ interface McpUser {
 declare const sessionUser: (req: Request) => Promise<McpUser | null>;
 declare const mint: (
 	user: McpUser,
-	grant: Capabilities,
-) => Promise<IssuedGrant | null>;
+	authorization: Capabilities,
+) => Promise<IssuedRefreshToken | null>;
 declare const rotate: (
 	refreshToken: string,
 	singleUse: boolean,
@@ -35,9 +40,9 @@ const authlet = createAuthlet<Capabilities, McpUser>({
 	consentPage: "/admin/mcp/authorize",
 	secret: "a-secret-of-at-least-32-characters",
 	tokens: {
-		issue: async ({ user, grant }) => await mint(user, grant),
-		refresh: async ({ refreshToken, kind }) =>
-			await rotate(refreshToken, kind === "code"),
+		issue: async ({ user, authorization }) => await mint(user, authorization),
+		refresh: async ({ refreshToken, grantType }) =>
+			await rotate(refreshToken, grantType === "authorization_code"),
 	},
 });
 
@@ -47,7 +52,7 @@ void (authlet.readConsent satisfies (
 	consent: string,
 ) => Promise<Consent<McpUser> | null>);
 
-// The consent form's POST handler in the app: the grant comes from the app's own form fields.
+// The consent form's POST handler in the app: the authorization comes from the app's own form fields.
 const consentPost = async (req: Request): Promise<Response> => {
 	const form = await req.formData();
 	const consent = form.get("consent");
@@ -59,7 +64,7 @@ const consentPost = async (req: Request): Promise<Response> => {
 	return await authlet.decide(
 		req,
 		form.get("decision") === "allow"
-			? { consent, allow: true, grant: parseCapabilities(form) }
+			? { consent, allow: true, authorization: parseCapabilities(form) }
 			: { consent, allow: false },
 	);
 };
@@ -67,11 +72,11 @@ const consentPost = async (req: Request): Promise<Response> => {
 void authlet.decide(new Request("https://cms.example.com"), {
 	consent: "",
 	allow: true,
-	// @ts-expect-error The grant must be the app's grant type.
-	grant: ["read"],
+	// @ts-expect-error The authorization must be the app's type.
+	authorization: ["read"],
 });
 
-// @ts-expect-error Allowing requires a grant.
+// @ts-expect-error Allowing requires an authorization.
 void authlet.decide(new Request("https://cms.example.com"), {
 	consent: "",
 	allow: true,

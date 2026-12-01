@@ -21,20 +21,23 @@ import type {
 } from "./types.js";
 import type { AuthletEndpoint } from "./urls.js";
 
-interface Route<TGrant, TUser extends AuthletUser> {
+interface Route<TAuthorization, TUser extends AuthletUser> {
 	method: "GET" | "POST";
 
 	/** Called from browser-based clients (MCP Inspector, single-page apps), so CORS preflights are answered. */
 	cors: boolean;
-	run: (ctx: Context<TGrant, TUser>) => Promise<Response> | Response;
+	run: (ctx: Context<TAuthorization, TUser>) => Promise<Response> | Response;
 }
 
-const createAuthlet: CreateAuthlet = <TGrant, TUser extends AuthletUser>(
-	options: AuthletOptions<TGrant, TUser>,
-): Authlet<TGrant, TUser> => {
+const createAuthlet: CreateAuthlet = <
+	TAuthorization,
+	TUser extends AuthletUser,
+>(
+	options: AuthletOptions<TAuthorization, TUser>,
+): Authlet<TAuthorization, TUser> => {
 	const sealer = createSealer(options.secret);
 
-	const contextFor = (req: Request): Context<TGrant, TUser> => ({
+	const contextFor = (req: Request): Context<TAuthorization, TUser> => ({
 		req,
 		sealer,
 		options,
@@ -57,7 +60,7 @@ const createAuthlet: CreateAuthlet = <TGrant, TUser extends AuthletUser>(
 		withParams(options.consentPage, {});
 	}
 
-	const routes: Record<AuthletEndpoint, Route<TGrant, TUser>> = {
+	const routes: Record<AuthletEndpoint, Route<TAuthorization, TUser>> = {
 		authorize: { method: "GET", cors: false, run: authorize },
 		token: { method: "POST", cors: true, run: token },
 		register: { method: "POST", cors: true, run: register },

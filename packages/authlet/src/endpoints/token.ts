@@ -15,8 +15,8 @@ const matchesIfSent = (form: URLSearchParams, name: string, expected: string) =>
 	!form.has(name) || form.get(name) === expected;
 
 /** The grant behind a code, if the code is valid for this client and its PKCE verifier. */
-const unsealCode = async <TGrant, TUser extends AuthletUser>(
-	{ urls, sealer }: Context<TGrant, TUser>,
+const unsealCode = async <TAuthorization, TUser extends AuthletUser>(
+	{ urls, sealer }: Context<TAuthorization, TUser>,
 	form: URLSearchParams,
 	clientId: string,
 ): Promise<Grant | null> => {
@@ -43,8 +43,8 @@ const unsealCode = async <TGrant, TUser extends AuthletUser>(
 };
 
 /** The grant behind a refresh token, if it was issued to this client. */
-const unsealRefreshToken = async <TGrant, TUser extends AuthletUser>(
-	{ urls, sealer }: Context<TGrant, TUser>,
+const unsealRefreshToken = async <TAuthorization, TUser extends AuthletUser>(
+	{ urls, sealer }: Context<TAuthorization, TUser>,
 	form: URLSearchParams,
 	clientId: string,
 ): Promise<Grant | null> => {
@@ -66,8 +66,8 @@ const REQUIRED_PARAMS = {
 } as const;
 
 /** The token endpoint for public clients: authorization code (PKCE) and refresh token grants. */
-const token = async <TGrant, TUser extends AuthletUser>(
-	ctx: Context<TGrant, TUser>,
+const token = async <TAuthorization, TUser extends AuthletUser>(
+	ctx: Context<TAuthorization, TUser>,
 ): Promise<Response> => {
 	const body = await readBody(ctx.req);
 
@@ -101,7 +101,7 @@ const token = async <TGrant, TUser extends AuthletUser>(
 		(await ctx.options.tokens.refresh({
 			refreshToken: grant.refreshToken,
 			client: { id: clientId },
-			kind: isCode ? "code" : "refresh",
+			grantType,
 		}));
 
 	if (!grant || !tokens) {

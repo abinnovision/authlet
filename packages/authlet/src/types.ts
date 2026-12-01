@@ -25,7 +25,7 @@ export interface AuthletClient {
  * the code, and redeeming the code rotates it into the client's first token pair, so no access
  * token ever travels through the browser.
  */
-export interface IssuedGrant {
+export interface IssuedRefreshToken {
 	refreshToken: string;
 }
 
@@ -38,12 +38,15 @@ export interface IssuedTokens {
 	refreshToken: string;
 }
 
-export interface IssueTokensArgs<TGrant, TUser extends AuthletUser> {
+export interface IssueTokensArgs<TAuthorization, TUser extends AuthletUser> {
 	user: TUser;
 	client: AuthletClient;
 
-	/** The app data passed to `decide`, such as the capabilities the user picked on the consent screen. */
-	grant: TGrant;
+	/**
+	 * What the user allowed, as passed to `decide`, such as the capabilities picked on the consent
+	 * screen. RFC 9396 calls this kind of data authorization details.
+	 */
+	authorization: TAuthorization;
 
 	/** The protected resource (RFC 8707) the tokens are for. */
 	resource: string;
@@ -54,23 +57,25 @@ export interface RefreshTokensArgs {
 	client: Pick<AuthletClient, "id">;
 
 	/**
-	 * `"code"` when redeeming an authorization code: the token must never have been used, so the
-	 * code works once, and a second redemption must be refused (and should revoke the token family).
-	 * `"refresh"` on a refresh grant, where the app may allow its own reuse leeway.
+	 * The token request's `grant_type`. On `"authorization_code"` the token must never have been
+	 * used, so the code works once: refuse a second redemption (and revoke the token family). On
+	 * `"refresh_token"` the app may allow its own reuse leeway.
 	 */
-	kind: "code" | "refresh";
+	grantType: "authorization_code" | "refresh_token";
 }
 
 /** Token storage and minting, owned by the app. */
-export interface TokenHooks<TGrant, TUser extends AuthletUser> {
+export interface TokenHooks<TAuthorization, TUser extends AuthletUser> {
 	/**
-	 * Called when the user allows a client: stores the grant and returns a refresh token for it,
+	 * Called when the user allows a client: stores the authorization and returns a refresh token for it,
 	 * which is sealed into the authorization code. `null` refuses the user (e.g. lost access since
 	 * the consent page was shown), who is sent to `consentPage?error=forbidden`. Give that refresh
-	 * token a short lifetime until its first `kind: "code"` rotation, since a code that is never
+	 * token a short lifetime until its first `"authorization_code"` rotation, since a code that is never
 	 * redeemed leaves it unused.
 	 */
-	issue: (args: IssueTokensArgs<TGrant, TUser>) => Promise<IssuedGrant | null>;
+	issue: (
+		args: IssueTokensArgs<TAuthorization, TUser>,
+	) => Promise<IssuedRefreshToken | null>;
 
 	/**
 	 * Rotates a refresh token into a new token pair, invalidating the old refresh token and any
@@ -83,7 +88,7 @@ export interface TokenHooks<TGrant, TUser extends AuthletUser> {
 export type AuthorizeError = "invalid_link" | "expired" | "forbidden";
 
 export interface AuthletOptions<
-	TGrant = unknown,
+	TAuthorization = unknown,
 	TUser extends AuthletUser = AuthletUser,
 > {
 	/**
@@ -128,7 +133,7 @@ export interface AuthletOptions<
 	/** For the built-in AES-GCM sealer: at least 32 characters, or an AES-GCM `CryptoKey`. */
 	secret: string | CryptoKey;
 
-	tokens: TokenHooks<TGrant, TUser>;
+	tokens: TokenHooks<TAuthorization, TUser>;
 }
 
 /** A pending authorization, as shown on the consent page. */
@@ -140,14 +145,14 @@ export interface Consent<TUser extends AuthletUser = AuthletUser> {
 
 /**
  * The user's answer on the consent page. `consent` is the sealed consent the page was opened
- * with; `grant` is what the user allowed, passed to `tokens.issue`.
+ * with; `authorization` is what the user allowed, passed to `tokens.issue`.
  */
-export type DecideArgs<TGrant> =
-	| { consent: string; allow: true; grant: TGrant }
+export type DecideArgs<TAuthorization> =
+	| { consent: string; allow: true; authorization: TAuthorization }
 	| { consent: string; allow: false };
 
 export interface Authlet<
-	TGrant = unknown,
+	TAuthorization = unknown,
 	TUser extends AuthletUser = AuthletUser,
 > {
 	/**
@@ -177,12 +182,12 @@ export interface Authlet<
 	 * submission (`Sec-Fetch-Dest`, `Sec-Fetch-Site`, or `Origin` in older browsers), carry an
 	 * `Authorization` header, or come from another user than the one the consent was shown to.
 	 */
-	decide: (req: Request, args: DecideArgs<TGrant>) => Promise<Response>;
+	decide: (req: Request, args: DecideArgs<TAuthorization>) => Promise<Response>;
 }
 
 export type CreateAuthlet = <
-	TGrant = unknown,
+	TAuthorization = unknown,
 	TUser extends AuthletUser = AuthletUser,
 >(
-	options: AuthletOptions<TGrant, TUser>,
-) => Authlet<TGrant, TUser>;
+	options: AuthletOptions<TAuthorization, TUser>,
+) => Authlet<TAuthorization, TUser>;
