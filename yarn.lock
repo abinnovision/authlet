@@ -1316,6 +1316,7 @@ __metadata:
     "@vitest/coverage-v8": "npm:^5.0.3"
     eslint: "npm:^10.12.0"
     jose: "npm:^6.2.18"
+    oauth4webapi: "npm:^3.8.9"
     prettier: "npm:^3.9.9"
     typescript: "npm:^6.0.3"
     vite: "npm:^8.3.4"
@@ -2405,6 +2406,13 @@ __metadata:
   bin:
     nopt: bin/nopt.js
   checksum: 10/8021371365e78a2cbab015cac50d8449aa2cc411f0b8f2edb466c1336c3dfee4e61c5bf5bde22ee7dcea80d5f4510a7a8705ed3646c8d782f28b550c62bc4fdf
+  languageName: node
+  linkType: hard
+
+"oauth4webapi@npm:^3.8.9":
+  version: 3.8.9
+  resolution: "oauth4webapi@npm:3.8.9"
+  checksum: 10/34d01c89a9c98e2a74d727eac65a33ac61f0dc33b16fce6ae3149bbd0690e3b59a374291f20caad46e1c3fb4b8ffd17f6e2a16e1ce2a2f7c259e5bcb60daaaac
   languageName: node
   linkType: hard
 

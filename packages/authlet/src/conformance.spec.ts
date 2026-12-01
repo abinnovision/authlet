@@ -1,0 +1,144 @@
+/*
+ * Drives the whole flow with oauth4webapi, a spec-compliant OAuth client, instead of requests
+ * written to match authlet's own assumptions. Requests are routed to `handle` in memory.
+ */
+import * as oauth from "oauth4webapi";
+import { describe, expect, it } from "vitest";
+
+import { createAuthlet } from "./authlet.js";
+
+import type { TokenHooks } from "./types.js";
+
+const ISSUER = "https://cms.example.com/api/mcp/oauth";
+const REDIRECT_URI = "http://127.0.0.1:3000/callback";
+
+const createTokenHooks = (): TokenHooks<string[], { id: string }> => {
+	const used = new Set<string>();
+	let counter = 0;
+	const next = () => `rt-${String((counter += 1))}`;
+
+	return {
+		issue: () => Promise.resolve({ refreshToken: next() }),
+		refresh: ({ refreshToken }) => {
+			if (used.has(refreshToken)) {
+				return Promise.resolve(null);
+			}
+
+			used.add(refreshToken);
+
+			return Promise.resolve({
+				accessToken: `access-for-${refreshToken}`,
+				expiresIn: 3600,
+				refreshToken: next(),
+			});
+		},
+	};
+};
+
+describe.each(["oauth2", "oidc"] as const)("with %s discovery", (algorithm) => {
+	it("completes registration, authorization, code exchange and refresh", async () => {
+		const authlet = createAuthlet<string[], { id: string }>({
+			resource: "https://cms.example.com/api/mcp",
+			getUser: (req) =>
+				Promise.resolve(
+					req.headers.get("Cookie") === "session=1" ? { id: "users:1" } : null,
+				),
+			loginUrl: (returnTo) => `/login?redirect=${encodeURIComponent(returnTo)}`,
+			consentPage: "/consent",
+			secret: "a-test-secret-that-is-long-enough!",
+			tokens: createTokenHooks(),
+		});
+		const options = {
+			[oauth.customFetch]: async (
+				url: string,
+				{ body, headers, method }: oauth.CustomFetchOptions<string, unknown>,
+			) =>
+				(await authlet.handle(
+					new Request(url, { body: body as BodyInit | null, headers, method }),
+				)) ?? new Response(null, { status: 404 }),
+		};
+		const issuer = new URL(ISSUER);
+		const as = await oauth.processDiscoveryResponse(
+			issuer,
+			await oauth.discoveryRequest(issuer, { ...options, algorithm }),
+		);
+		const client = await oauth.processDynamicClientRegistrationResponse(
+			await oauth.dynamicClientRegistrationRequest(
+				as,
+				{ client_name: "Conformance", redirect_uris: [REDIRECT_URI] },
+				options,
+			),
+		);
+
+		const verifier = oauth.generateRandomCodeVerifier();
+		const state = oauth.generateRandomState();
+		const authorizationUrl = new URL(as.authorization_endpoint ?? "");
+
+		authorizationUrl.search = new URLSearchParams({
+			client_id: client.client_id,
+			redirect_uri: REDIRECT_URI,
+			response_type: "code",
+			code_challenge: await oauth.calculatePKCECodeChallenge(verifier),
+			code_challenge_method: "S256",
+			state,
+			resource: "https://cms.example.com/api/mcp",
+		}).toString();
+
+		// The browser part: the signed-in user is sent to the consent page and allows the client.
+		const browser = { Cookie: "session=1", "Sec-Fetch-Site": "same-origin" };
+		const toConsent = await authlet.handle(
+			new Request(authorizationUrl, { headers: browser }),
+		);
+		const consent =
+			new URL(
+				toConsent?.headers.get("Location") ?? "",
+				ISSUER,
+			).searchParams.get("consent") ?? "";
+		const decided = await authlet.decide(
+			new Request("https://cms.example.com/consent", {
+				method: "POST",
+				headers: browser,
+			}),
+			{ consent, allow: true, grant: ["read"] },
+		);
+
+		// Checks `iss` (RFC 9207) and `state` on the way back.
+		const callback = oauth.validateAuthResponse(
+			as,
+			client,
+			new URL(decided.headers.get("Location") ?? ""),
+			state,
+		);
+		const tokens = await oauth.processAuthorizationCodeResponse(
+			as,
+			client,
+			await oauth.authorizationCodeGrantRequest(
+				as,
+				client,
+				oauth.None(),
+				callback,
+				REDIRECT_URI,
+				verifier,
+				options,
+			),
+		);
+
+		expect(tokens.access_token).toBe("access-for-rt-1");
+		expect(tokens.token_type).toBe("bearer");
+		expect(tokens.expires_in).toBe(3600);
+
+		const refreshed = await oauth.processRefreshTokenResponse(
+			as,
+			client,
+			await oauth.refreshTokenGrantRequest(
+				as,
+				client,
+				oauth.None(),
+				tokens.refresh_token ?? "",
+				options,
+			),
+		);
+
+		expect(refreshed.access_token).toBe("access-for-rt-2");
+	});
+});
