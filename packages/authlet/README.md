@@ -3,8 +3,8 @@
 A small, runtime-agnostic OAuth 2.1 authorization server for MCP endpoints, built only on Web
 `Request` and `Response`. Bring your own users, sessions and tokens.
 
-> **Status: interface sketch.** The public types and the sealer exist; `createAuthlet` does not
-> yet. See [Planned](#planned).
+> **Status: pre-release.** `createAuthlet` and all endpoints work and pass an end-to-end run with
+> `oauth4webapi`; not yet published. See [Planned](#planned) for what is missing.
 
 ## Design
 
@@ -94,14 +94,24 @@ The full types are in [`src/types.ts`](src/types.ts).
 
 ## Built
 
-- `src/types.ts`: the public types, including the `CreateAuthlet` signature.
-- `src/types.test-d.ts`: mcpx's usage, type-checked against them.
+- `src/authlet.ts`: `createAuthlet`, routing requests to the endpoints in `src/endpoints/`:
+  - `metadata.ts`: authorization server metadata (RFC 8414, with the OpenID discovery fields),
+    protected resource metadata (RFC 9728), an empty JWKS.
+  - `register.ts`: dynamic client registration (RFC 7591) for public clients, `client_id` sealed.
+  - `authorize.ts`: PKCE S256 only, RFC 8707 `resource` checked, login and consent redirects;
+    invalid requests go to `consentPage?error=invalid_link`, never to the client.
+  - `consent.ts`: `readConsent` and `decide`, with `Sec-Fetch-*` checks and `iss` (RFC 9207).
+  - `token.ts`: authorization code and refresh grants, single-use codes via refresh rotation.
+- `src/conformance.spec.ts`: the full flow driven by `oauth4webapi` with both discovery styles.
+- `src/types.ts`: the public types; `src/types.test-d.ts`: mcpx's usage, type-checked.
 - `src/seal.ts`: the sealer, typed per sealed value (jose JWE, HKDF-derived key, `typ` and `iss`
   checked on unseal, fixed lifetimes: consent 20 min, code 60 s, each plus 5 s clock tolerance).
 - `src/urls.ts`: issuer and resource canonicalisation, endpoint URLs, and matching a request to
   an endpoint, including every discovery location.
 - `src/redirect-uri.ts`: redirect URI validation (https; http only to loopback; app schemes;
-  no browser-handled schemes such as `javascript:`, `data:`, `blob:`, `file:`; no fragments).
+  no browser-handled schemes such as `javascript:`, `data:`, `blob:`, `file:`; no fragments) and
+  matching, with loopback URIs on any port (RFC 8252 section 7.3).
+- `src/pkce.ts`: S256 verification, tested with the RFC 7636 vector.
 
 ## Base URLs
 
@@ -129,18 +139,9 @@ so pass `handle` only that host's requests.
 
 ## Planned
 
-- `createAuthlet` and its endpoints: protected resource metadata (RFC 9728), authorization server
-  metadata (RFC 8414 and OpenID discovery), `/register` (RFC 7591), `/authorize` (PKCE S256 only,
-  `iss` on responses), `/token` (authorization code and refresh grants, refresh rotation with reuse
-  detection via the `tokens` hooks).
 - Client ID Metadata Documents (MCP `2026-07-28` prefers them over dynamic registration):
   `client_id_metadata_document_supported` in metadata, fetching and validating https `client_id`
   documents, with a decision on restricting what it may fetch.
-- RFC 8707 `resource` parameter validation on authorize and token requests, bound into the code.
-- Invalid client or redirect URI never redirects to the client; it goes to
-  `consentPage?error=invalid_link`.
-- Loopback redirect URIs (`http://127.0.0.1/…`) match a registered one on any port (RFC 8252
-  section 7.3), since native clients pick a free port per sign-in.
 - `authlet/node`: a `node:http` / Express bridge.
-- A private example app that runs the flow against MCP Inspector, and end-to-end tests that drive
-  it with `oauth4webapi` as a spec-compliant client.
+- A private example app that runs the flow against MCP Inspector over real HTTP.
+- Scopes (`scopes_supported`, `scope` in the challenge, `insufficient_scope`), key rotation.

@@ -13,7 +13,7 @@ defaults:
   tagFormat: "{id}-v{version}"
 
 units:
-  # Not released until createAuthlet exists: the package has no runtime code yet.
+  # Not released yet: switch to `release: true` to publish the first version.
   packages/authlet: { release: false, tags: [dist], initialVersion: 0.1.0 }
 
 # Changes here rebuild every unit (added to the node plugin defaults:
