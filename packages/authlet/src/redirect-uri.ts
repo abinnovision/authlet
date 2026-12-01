@@ -10,6 +10,10 @@ const BLOCKED_PROTOCOLS = new Set([
 	"javascript:",
 	"vbscript:",
 	"view-source:",
+	"ws:",
+	"wss:",
+	"intent:",
+	"chrome:",
 ]);
 
 /**

@@ -18,13 +18,12 @@ describe("deriveUrls", () => {
 		);
 	});
 
-	it("strips trailing slashes so the issuer matches exactly", () => {
+	it("accepts an issuer without a path", () => {
 		const urls = deriveUrls({
-			resource: "https://cms.example.com/api/mcp/",
-			issuer: "https://auth.example.com/",
+			resource: "https://cms.example.com/api/mcp",
+			issuer: "https://auth.example.com",
 		});
 
-		expect(urls.resource).toBe("https://cms.example.com/api/mcp");
 		expect(urls.issuer).toBe("https://auth.example.com");
 		expect(urls.tokenEndpoint).toBe("https://auth.example.com/token");
 	});
@@ -41,6 +40,9 @@ describe("deriveUrls", () => {
 	it.each([
 		"https://cms.example.com/mcp?tenant=a",
 		"https://cms.example.com/mcp#x",
+		"https://cms.example.com/mcp/",
+		"https://cms.example.com/",
+		"https://user:pw@cms.example.com/mcp",
 		"/api/mcp",
 	])("rejects the resource %s", (resource) => {
 		expect(() => deriveUrls({ resource })).toThrow(/resource/);
@@ -96,10 +98,15 @@ describe("matchEndpoint", () => {
 		"https://cms.example.com/api/mcp",
 		"https://cms.example.com/api/mcp/oauth",
 		"https://cms.example.com/api/mcp/oauth/token/",
-		"https://other.example.com/api/mcp/oauth/token",
 		"https://cms.example.com/.well-known/oauth-authorization-server",
 	])("ignores %s", (url) => {
 		expect(matchEndpoint(url, urls)).toBeNull();
+	});
+
+	it("matches behind a TLS-terminating proxy, where the request URL is internal", () => {
+		expect(
+			matchEndpoint("http://10.0.0.5:3000/api/mcp/oauth/token", urls),
+		).toBe("token");
 	});
 
 	it("matches root-level discovery for an issuer without a path", () => {
