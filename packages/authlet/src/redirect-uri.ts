@@ -19,7 +19,7 @@ const BLOCKED_PROTOCOLS = new Set([
 /** Operating-system protocol handlers, such as `ms-msdt:` and `search-ms:`. */
 const BLOCKED_PROTOCOL_PREFIXES = ["ms-", "search-ms"];
 
-/** Long enough for any real callback, short enough to keep sealed client IDs usable in URLs. */
+/** Caps the size of sealed client IDs, which carry redirect URIs and travel in URLs. */
 const MAX_LENGTH = 2048;
 
 /**

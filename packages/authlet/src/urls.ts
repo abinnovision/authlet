@@ -31,7 +31,7 @@ type AuthletEndpoint =
  * Checks that an issuer or resource URL is already in canonical form: https (or http to a
  * loopback host, for local development), no credentials, query, fragment or trailing slash,
  * lowercase host, no default port, no dot segments. Clients compare the issuer and the
- * resource exactly, so anything the URL parser would rewrite is refused, not rewritten.
+ * resource exactly, so a value the URL parser would change is refused.
  */
 const canonicalUrl = (value: string, name: string): string => {
 	// URL.canParse rather than URL.parse, which needs Node 22.1.
@@ -58,7 +58,7 @@ const canonicalUrl = (value: string, name: string): string => {
 /** Derives all URLs. The issuer defaults to `${resource}/oauth`. */
 const deriveUrls = (args: {
 	resource: string;
-	issuer?: string;
+	issuer?: string | undefined;
 }): AuthletUrls => {
 	const resource = canonicalUrl(args.resource, "resource");
 	const issuer = canonicalUrl(args.issuer ?? `${resource}/oauth`, "issuer");
@@ -82,10 +82,11 @@ const insertWellKnown = (url: string, wellKnown: string): string => {
 };
 
 /**
- * Which endpoint a request URL addresses, or `null`. Only the path is compared: behind a
- * TLS-terminating proxy the request URL can carry another scheme or host than the public one. Metadata answers at every location an MCP
- * client tries: path-appended OpenID discovery below the issuer (no root route needed), and
- * the root-level well-known paths for hosts that route them here.
+ * Which endpoint a request URL addresses, or `null`. Only the path is compared, because behind
+ * a TLS-terminating proxy the request URL can carry another scheme or host than the public one.
+ * Metadata answers at every location an MCP client tries: path-appended OpenID discovery below
+ * the issuer, which needs no root route, and the root-level well-known paths for hosts that
+ * route them here.
  */
 const matchEndpoint = (
 	requestUrl: string,

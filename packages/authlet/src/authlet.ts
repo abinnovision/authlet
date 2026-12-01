@@ -40,9 +40,7 @@ const createAuthlet: CreateAuthlet = <TGrant, TUser extends AuthletUser>(
 		options,
 		urls: deriveUrls({
 			resource: resolve(options.resource, req),
-			...(options.issuer === undefined
-				? {}
-				: { issuer: resolve(options.issuer, req) }),
+			issuer: options.issuer && resolve(options.issuer, req),
 		}),
 	});
 
@@ -51,10 +49,7 @@ const createAuthlet: CreateAuthlet = <TGrant, TUser extends AuthletUser>(
 		typeof options.resource === "string" &&
 		typeof options.issuer !== "function"
 	) {
-		deriveUrls({
-			resource: options.resource,
-			...(options.issuer === undefined ? {} : { issuer: options.issuer }),
-		});
+		deriveUrls({ resource: options.resource, issuer: options.issuer });
 	}
 
 	// A fixed consent page is checked at setup: a relative one must start with a single "/".

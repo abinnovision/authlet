@@ -2,10 +2,11 @@ import { json, oauthError, readBody } from "../http.js";
 import { verifyCodeChallenge } from "../pkce.js";
 
 import type { Context } from "../context.js";
-import type { AuthletUser, IssuedTokens } from "../types.js";
+import type { AuthletUser } from "../types.js";
 
-interface Redeemed {
-	tokens: IssuedTokens;
+/** The app refresh token to rotate, and the resource it was issued for. */
+interface Grant {
+	refreshToken: string;
 	resource: string;
 }
 
@@ -13,15 +14,12 @@ interface Redeemed {
 const matchesIfSent = (form: URLSearchParams, name: string, expected: string) =>
 	!form.has(name) || form.get(name) === expected;
 
-/**
- * Trades a code for the first token pair. Redemption rotates the refresh token sealed in the
- * code with `kind: "code"`, which the app refuses once used, so a code works only once.
- */
-const redeemCode = async <TGrant, TUser extends AuthletUser>(
-	{ urls, sealer, options }: Context<TGrant, TUser>,
+/** The grant behind a code, if the code is valid for this client and its PKCE verifier. */
+const unsealCode = async <TGrant, TUser extends AuthletUser>(
+	{ urls, sealer }: Context<TGrant, TUser>,
 	form: URLSearchParams,
 	clientId: string,
-): Promise<Redeemed | null> => {
+): Promise<Grant | null> => {
 	const code = await sealer.unseal({
 		issuer: urls.issuer,
 		type: "code",
@@ -41,41 +39,25 @@ const redeemCode = async <TGrant, TUser extends AuthletUser>(
 		return null;
 	}
 
-	const tokens = await options.tokens.refresh({
-		refreshToken: code.refreshToken,
-		client: { id: clientId },
-		kind: "code",
-	});
-
-	return tokens && { tokens, resource: code.resource };
+	return { refreshToken: code.refreshToken, resource: code.resource };
 };
 
-/** Rotates a refresh token, only for the client it was issued to. */
-const refresh = async <TGrant, TUser extends AuthletUser>(
-	{ urls, sealer, options }: Context<TGrant, TUser>,
+/** The grant behind a refresh token, if it was issued to this client. */
+const unsealRefreshToken = async <TGrant, TUser extends AuthletUser>(
+	{ urls, sealer }: Context<TGrant, TUser>,
 	form: URLSearchParams,
 	clientId: string,
-): Promise<Redeemed | null> => {
+): Promise<Grant | null> => {
 	const wrapper = await sealer.unseal({
 		issuer: urls.issuer,
 		type: "refresh",
 		value: form.get("refresh_token"),
 	});
 
-	if (
-		wrapper?.clientId !== clientId ||
-		!matchesIfSent(form, "resource", wrapper.resource)
-	) {
-		return null;
-	}
-
-	const tokens = await options.tokens.refresh({
-		refreshToken: wrapper.refreshToken,
-		client: { id: clientId },
-		kind: "refresh",
-	});
-
-	return tokens && { tokens, resource: wrapper.resource };
+	return wrapper?.clientId === clientId &&
+		matchesIfSent(form, "resource", wrapper.resource)
+		? { refreshToken: wrapper.refreshToken, resource: wrapper.resource }
+		: null;
 };
 
 const REQUIRED_PARAMS = {
@@ -105,20 +87,35 @@ const token = async <TGrant, TUser extends AuthletUser>(
 		return oauthError("invalid_request");
 	}
 
-	const redeemed =
-		grantType === "authorization_code"
-			? await redeemCode(ctx, form, clientId)
-			: await refresh(ctx, form, clientId);
+	const isCode = grantType === "authorization_code";
+	const grant = isCode
+		? await unsealCode(ctx, form, clientId)
+		: await unsealRefreshToken(ctx, form, clientId);
 
-	if (!redeemed) {
+	/*
+	 * Redeeming a code rotates the refresh token sealed in it. The app refuses a used one, so a
+	 * code works only once.
+	 */
+	const tokens =
+		grant &&
+		(await ctx.options.tokens.refresh({
+			refreshToken: grant.refreshToken,
+			client: { id: clientId },
+			kind: isCode ? "code" : "refresh",
+		}));
+
+	if (!grant || !tokens) {
 		return oauthError("invalid_grant");
 	}
 
-	const { tokens, resource } = redeemed;
 	const refreshToken = await ctx.sealer.seal({
 		issuer: ctx.urls.issuer,
 		type: "refresh",
-		data: { clientId, resource, refreshToken: tokens.refreshToken },
+		data: {
+			clientId,
+			resource: grant.resource,
+			refreshToken: tokens.refreshToken,
+		},
 	});
 
 	return json({

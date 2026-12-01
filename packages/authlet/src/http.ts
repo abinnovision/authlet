@@ -43,7 +43,9 @@ const withParams = (
 	target: string,
 	params: Record<string, string | undefined>,
 ): string => {
-	if (!URL.canParse(target) && !/^\/(?![/\\])/.test(target)) {
+	const absolute = URL.canParse(target);
+
+	if (!absolute && !/^\/(?![/\\])/.test(target)) {
 		throw new Error(
 			`A relative authlet URL must start with a single "/", got "${target}".`,
 		);
@@ -57,7 +59,7 @@ const withParams = (
 		}
 	}
 
-	return URL.canParse(target) ? url.href : url.pathname + url.search + url.hash;
+	return absolute ? url.href : url.pathname + url.search + url.hash;
 };
 
 const preflight = (method: string): Response =>

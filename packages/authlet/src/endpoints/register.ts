@@ -14,7 +14,7 @@ const parseJson = (text: string): unknown => {
 
 const DEFAULT_CLIENT_NAME = "An MCP client";
 
-/** Keeps the sealed `client_id`, which travels in URLs, to a sane size. */
+/** Limits that keep the sealed `client_id` short enough to travel in URLs. */
 const MAX_NAME_LENGTH = 100;
 const MAX_REDIRECT_URIS = 10;
 

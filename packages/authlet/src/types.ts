@@ -89,7 +89,7 @@ export interface AuthletOptions<
 	/**
 	 * The protected resource, the MCP endpoint URL, in canonical form: absolute https (http only
 	 * to loopback), no credentials, query, fragment or trailing slash, lowercase host, no default
-	 * port. Anything else is refused, not rewritten, since clients compare it exactly. Fixed
+	 * port. Clients compare it exactly, so any other form is refused. Fixed
 	 * strings are checked at setup, functions on each request. A function must not derive it
 	 * from an untrusted `Host` header.
 	 */
@@ -121,7 +121,7 @@ export interface AuthletOptions<
 	/**
 	 * The app's consent page. authlet sends the browser there with `?consent=<sealed>`, which the
 	 * page reads with `readConsent` and submits to `decide`, or with `?error=<AuthorizeError>`.
-	 * A relative URL is sent as a relative `Location`, never resolved against the request URL.
+	 * A relative URL stays relative in the `Location` header, so a proxy can't leak its own host.
 	 */
 	consentPage: Resolvable<string>;
 
@@ -172,9 +172,10 @@ export interface Authlet<
 
 	/**
 	 * Answers the consent form, from its POST handler. `allow: true` calls `tokens.issue` and
-	 * redirects to the client with a code carrying the issued refresh token; `allow: false` redirects with `access_denied`. It refuses requests
-	 * that aren't a top-level same-origin form submission (`Sec-Fetch-Dest`, `Sec-Fetch-Site`),
-	 * carry an `Authorization` header, or come from a different user than the consent was shown to.
+	 * redirects to the client with a code carrying the issued refresh token; `allow: false`
+	 * redirects with `access_denied`. It refuses requests that aren't a top-level same-origin form
+	 * submission (`Sec-Fetch-Dest`, `Sec-Fetch-Site`, or `Origin` in older browsers), carry an
+	 * `Authorization` header, or come from another user than the one the consent was shown to.
 	 */
 	decide: (req: Request, args: DecideArgs<TGrant>) => Promise<Response>;
 }
