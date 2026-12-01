@@ -1,8 +1,9 @@
 # authlet
 
-A small, runtime-agnostic OAuth 2.1 authorization server for MCP endpoints, built only on Web
-`Request` and `Response`. The app brings its users, sessions and tokens; authlet does the MCP
-authorization profile around them.
+A small, stateless OAuth 2.1 authorization server built only on Web `Request` and `Response`,
+so it runs on Node, Deno, Bun and edge runtimes. The app brings its users, sessions and tokens;
+authlet runs the authorization code flow around them. It covers what MCP clients expect, which
+was its first use.
 
 The package lives in [`packages/authlet`](packages/authlet), which documents the interface and
 what is built so far.

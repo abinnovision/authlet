@@ -1,7 +1,13 @@
 # authlet
 
-A small, runtime-agnostic OAuth 2.1 authorization server for MCP endpoints, built only on Web
-`Request` and `Response`. Bring your own users, sessions and tokens.
+A small, stateless OAuth 2.1 authorization server built only on Web `Request` and `Response`,
+so it runs on Node, Deno, Bun and edge runtimes. Bring your own users, sessions and tokens.
+
+It serves the authorization code flow with PKCE for public clients: dynamic client registration
+(RFC 7591), resource indicators (RFC 8707), protected resource metadata (RFC 9728) and refresh
+token rotation. That is the profile MCP clients use, so an MCP server is the typical host, but
+any API that wants this flow can use it. It has no client credentials or device flow, and no
+OpenID Connect ID tokens.
 
 > Status: pre-release, not yet published. `createAuthlet` and all endpoints work, and an
 > end-to-end run with `oauth4webapi` passes. [Planned](#planned) lists what is missing.
@@ -26,15 +32,15 @@ The app also owns the consent screen. authlet redirects to `consentPage?consent=
 `?error=…` for a broken link. The page reads the request with `readConsent`, and its POST handler
 calls `decide`.
 
-Access tokens belong to the app too: authlet never validates them. The MCP endpoint checks them
-with the app's own auth and calls `challenge(req)` when there is none.
+Access tokens belong to the app too: authlet never validates them. The protected resource checks
+them with the app's own auth and calls `challenge(req)` when there is none.
 
-### App-specific grant data
+### App-specific authorization data
 
-The consent screen can collect data of its own, such as the capability matrix a user picks for an
-MCP client. The app's consent POST handler parses and validates it, then passes it to `decide`.
-[`src/types.test-d.ts`](src/types.test-d.ts) writes this out for mcpx, and `yarn check` compiles
-it, so the example can't drift from the types:
+The consent screen can collect data of its own, such as the capabilities a user allows a client.
+The app's consent POST handler parses and validates it, then passes it to `decide`.
+[`src/types.test-d.ts`](src/types.test-d.ts) writes this out for an MCP server, and `yarn check`
+compiles it, so the example can't drift from the types:
 
 ```ts
 const authlet = createAuthlet<Capabilities>({/* ... */});
@@ -47,22 +53,22 @@ export const POST = async (req: Request) => {
   return authlet.decide(
     req,
     form.get("decision") === "allow"
-      ? { consent, allow: true, grant: parseCapabilities(form) }
+      ? { consent, allow: true, authorization: parseCapabilities(form) }
       : { consent, allow: false },
   );
 };
 ```
 
 `decide` checks the request (top-level same-origin form submission, no `Authorization` header,
-same user the consent was shown to) and calls `tokens.issue({ user, client, grant, resource })`.
-The app stores the grant and returns only a refresh token for it. authlet seals that token into
+same user the consent was shown to) and calls `tokens.issue({ user, client, authorization, resource })`.
+The app stores the authorization and returns only a refresh token for it. authlet seals that token into
 an authorization code valid for 60 seconds, plus 5 seconds of clock tolerance. No access token
-exists yet, so none travels through the browser, and the grant never leaves the server.
+exists yet, so none travels through the browser, and the authorization never leaves the server.
 
 `issue` may return `null` to refuse a user who lost access since the consent page was shown; the
 browser goes to `consentPage?error=forbidden` and the client gets nothing.
 
-Redeeming the code calls `tokens.refresh` with `kind: "code"`, which mints the client's first
+Redeeming the code calls `tokens.refresh` with `grantType: "authorization_code"`, which mints the client's first
 token pair and must refuse a refresh token that was already used. This makes a code single-use
 without authlet storing anything.
 
@@ -73,9 +79,9 @@ two grants for the same client. Both show up in the app's token store.
 
 authlet can't check these, because they happen in the app:
 
-1. Make `kind: "code"` single-use atomically. Mark the refresh token used with a compare-and-set
+1. Make `grantType: "authorization_code"` single-use atomically. Mark the refresh token used with a compare-and-set
    (a conditional update rather than a read followed by a write), or two parallel redemptions of
-   one code both succeed. Never apply a reuse leeway to `kind: "code"`, and revoke the whole token
+   one code both succeed. Never apply a reuse leeway to `"authorization_code"`, and revoke the whole token
    family when a used refresh token comes back (RFC 9700 section 4.14).
 2. Treat the consent page as a security boundary:
    - Show the client name as unverified: anyone can register any name.
@@ -97,25 +103,27 @@ authlet can't check these, because they happen in the app:
 ## Interface
 
 ```ts
-// TGrant: what the consent page collects. TUser: the app's user, default { id }.
-const authlet = createAuthlet<Capabilities, McpUser>({
-  resource: "https://cms.example.com/api/mcp", // the MCP endpoint, or (req) => string
+// TAuthorization: what the consent page collects. TUser: the app's user, default { id }.
+const authlet = createAuthlet<Capabilities, AppUser>({
+  resource: "https://cms.example.com/api/mcp", // the protected resource, or (req) => string
   issuer: "https://cms.example.com/api/mcp/oauth", // optional, this is the default
-  getUser: async (req) => sessionUser(req), // McpUser | null
+  getUser: async (req) => sessionUser(req), // AppUser | null
   loginUrl: (returnTo) =>
     `/admin/login?redirect=${encodeURIComponent(returnTo)}`,
   consentPage: "/admin/mcp/authorize", // gets ?consent=… or ?error=…
   secret: process.env.AUTHLET_SECRET!, // >= 32 chars, or an AES-GCM CryptoKey
   tokens: {
-    issue: async ({ user, client, grant, resource }) => ({ refreshToken }), // or null to refuse
-    refresh: async ({ refreshToken, kind, client }) => rotated ?? null, // kind: "code" | "refresh"
+    issue: async ({ user, client, authorization, resource }) => ({
+      refreshToken,
+    }), // or null to refuse
+    refresh: async ({ refreshToken, grantType, client }) => rotated ?? null, // grantType: "authorization_code" | "refresh_token"
   },
 });
 
 authlet.handle(req); // Promise<Response | null>: OAuth endpoints, AS and resource metadata
 authlet.challenge(req); // 401 with WWW-Authenticate: Bearer resource_metadata="..."
-authlet.readConsent(req, consent); // Promise<Consent<McpUser> | null>, for rendering the consent page
-authlet.decide(req, { consent, allow: true, grant }); // Promise<Response>: redirect with a code
+authlet.readConsent(req, consent); // Promise<Consent<AppUser> | null>, for rendering the consent page
+authlet.decide(req, { consent, allow: true, authorization }); // Promise<Response>: redirect with a code
 authlet.decide(req, { consent, allow: false }); // Promise<Response>: redirect with access_denied
 ```
 
@@ -132,7 +140,7 @@ The full types are in [`src/types.ts`](src/types.ts).
   - `consent.ts`: `readConsent` and `decide`, with `Sec-Fetch-*` checks and `iss` (RFC 9207).
   - `token.ts`: authorization code and refresh grants, single-use codes via refresh rotation.
 - `src/conformance.spec.ts`: the full flow driven by `oauth4webapi` with both discovery styles.
-- `src/types.ts`: the public types; `src/types.test-d.ts`: mcpx's usage, type-checked.
+- `src/types.ts`: the public types; `src/types.test-d.ts`: an MCP server's usage, type-checked.
 - `src/seal.ts`: the sealer, typed per sealed value (jose JWE, HKDF-derived key, `typ` and `iss`
   checked on unseal, fixed lifetimes: consent 20 min, code 60 s, each plus 5 s clock tolerance).
 - `src/urls.ts`: issuer and resource canonicalisation, endpoint URLs, and matching a request to
@@ -156,8 +164,8 @@ With `resource: "https://cms.example.com/api/mcp"` the issuer is
 | `/.well-known/openid-configuration/api/mcp/oauth`       | AS metadata (OpenID, path inserted)           | yes, optional     |
 | `/.well-known/oauth-protected-resource/api/mcp`         | resource metadata (RFC 9728 default)          | yes, optional     |
 
-MCP clients try every AS metadata location and follow `resource_metadata` from the 401, so the
-first three rows are enough. Hosts that can serve root paths can forward those requests to
+Clients that follow `resource_metadata` from the 401 and try the OpenID location below the
+issuer, as MCP clients do, need only the first three rows. Hosts that can serve root paths can forward those requests to
 `handle` as well.
 
 Clients check that the issuer and resource in the metadata match exactly. authlet therefore

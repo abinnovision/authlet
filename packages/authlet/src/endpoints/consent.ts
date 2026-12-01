@@ -17,8 +17,8 @@ interface LoadedConsent<TUser extends AuthletUser> {
 }
 
 /** The consent behind a sealed value, if it is valid and shown to the user signed in now. */
-const loadConsent = async <TGrant, TUser extends AuthletUser>(
-	ctx: Context<TGrant, TUser>,
+const loadConsent = async <TAuthorization, TUser extends AuthletUser>(
+	ctx: Context<TAuthorization, TUser>,
 	value: string,
 ): Promise<LoadedConsent<TUser> | null> => {
 	const { issuer } = ctx.urls;
@@ -47,8 +47,8 @@ const loadConsent = async <TGrant, TUser extends AuthletUser>(
 	};
 };
 
-const readConsent = async <TGrant, TUser extends AuthletUser>(
-	ctx: Context<TGrant, TUser>,
+const readConsent = async <TAuthorization, TUser extends AuthletUser>(
+	ctx: Context<TAuthorization, TUser>,
 	value: string,
 ): Promise<Consent<TUser> | null> => {
 	const loaded = await loadConsent(ctx, value);
@@ -89,9 +89,9 @@ const isSameOriginNavigation = (req: Request, issuer: string): boolean => {
 	);
 };
 
-const decide = async <TGrant, TUser extends AuthletUser>(
-	ctx: Context<TGrant, TUser>,
-	args: DecideArgs<TGrant>,
+const decide = async <TAuthorization, TUser extends AuthletUser>(
+	ctx: Context<TAuthorization, TUser>,
+	args: DecideArgs<TAuthorization>,
 ): Promise<Response> => {
 	if (!isSameOriginNavigation(ctx.req, ctx.urls.issuer)) {
 		return new Response(null, { status: 403 });
@@ -123,7 +123,7 @@ const decide = async <TGrant, TUser extends AuthletUser>(
 	const issued = await ctx.options.tokens.issue({
 		user,
 		client,
-		grant: args.grant,
+		authorization: args.authorization,
 		resource: consent.resource,
 	});
 

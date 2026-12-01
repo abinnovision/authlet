@@ -99,7 +99,7 @@ describe.each(["oauth2", "oidc"] as const)("with %s discovery", (algorithm) => {
 				method: "POST",
 				headers: browser,
 			}),
-			{ consent, allow: true, grant: ["read"] },
+			{ consent, allow: true, authorization: ["read"] },
 		);
 
 		// Checks `iss` (RFC 9207) and `state` on the way back.

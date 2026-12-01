@@ -4,7 +4,7 @@ import type { AuthletUrls } from "../urls.js";
 
 /**
  * Authorization server metadata (RFC 8414), served at every discovery location. It also
- * carries the fields OpenID discovery requires, since MCP clients may read it from
+ * carries the fields OpenID discovery requires, since some clients (MCP among them) read it from
  * `openid-configuration`; no ID tokens are issued.
  */
 const authorizationServerMetadata = (urls: AuthletUrls): Response =>
@@ -23,7 +23,7 @@ const authorizationServerMetadata = (urls: AuthletUrls): Response =>
 		id_token_signing_alg_values_supported: ["RS256"],
 	});
 
-/** Protected resource metadata (RFC 9728) for the MCP endpoint. */
+/** Protected resource metadata (RFC 9728) for the resource. */
 const resourceMetadata = (urls: AuthletUrls): Response =>
 	json({
 		resource: urls.resource,

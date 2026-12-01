@@ -12,7 +12,7 @@ const parseJson = (text: string): unknown => {
 	}
 };
 
-const DEFAULT_CLIENT_NAME = "An MCP client";
+const DEFAULT_CLIENT_NAME = "An OAuth client";
 
 /** Limits that keep the sealed `client_id` short enough to travel in URLs. */
 const MAX_NAME_LENGTH = 100;

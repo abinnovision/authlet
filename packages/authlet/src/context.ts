@@ -10,11 +10,11 @@ import type {
 import type { AuthletUrls } from "./urls.js";
 
 /** Everything an endpoint needs for one request. */
-interface Context<TGrant, TUser extends AuthletUser> {
+interface Context<TAuthorization, TUser extends AuthletUser> {
 	req: Request;
 	urls: AuthletUrls;
 	sealer: Sealer;
-	options: AuthletOptions<TGrant, TUser>;
+	options: AuthletOptions<TAuthorization, TUser>;
 }
 
 const resolve = <T extends string>(value: Resolvable<T>, req: Request): T =>
@@ -22,7 +22,7 @@ const resolve = <T extends string>(value: Resolvable<T>, req: Request): T =>
 
 /**
  * The user signed in to this browser. Requests carrying an `Authorization` header never count,
- * or an MCP client could use its access token to approve a new client for itself.
+ * or a client could use its access token to approve a new client for itself.
  */
 const getBrowserUser = async <TUser extends AuthletUser>({
 	req,

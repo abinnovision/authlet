@@ -13,8 +13,8 @@ interface AuthletUrls {
 
 	/**
 	 * The protected resource metadata (RFC 9728) that `challenge` points to. It sits below the
-	 * issuer, so a host mounted under a base path needs no route at the site root: MCP clients
-	 * must follow `resource_metadata` from the challenge.
+	 * issuer, so a host mounted under a base path needs no route at the site root: clients
+	 * following RFC 9728 (MCP clients must) read `resource_metadata` from the challenge.
 	 */
 	resourceMetadata: string;
 }
@@ -84,7 +84,7 @@ const insertWellKnown = (url: string, wellKnown: string): string => {
 /**
  * Which endpoint a request URL addresses, or `null`. Only the path is compared, because behind
  * a TLS-terminating proxy the request URL can carry another scheme or host than the public one.
- * Metadata answers at every location an MCP client tries: path-appended OpenID discovery below
+ * Metadata answers at every location clients try: path-appended OpenID discovery below
  * the issuer, which needs no root route, and the root-level well-known paths for hosts that
  * route them here.
  */

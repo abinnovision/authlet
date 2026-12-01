@@ -16,8 +16,8 @@ const MAX_STATE_LENGTH = 1024;
  * redirect URI, so that would turn this endpoint into an open redirector. They go to the
  * consent page with `error=invalid_link` instead.
  */
-const authorize = async <TGrant, TUser extends AuthletUser>(
-	ctx: Context<TGrant, TUser>,
+const authorize = async <TAuthorization, TUser extends AuthletUser>(
+	ctx: Context<TAuthorization, TUser>,
 ): Promise<Response> => {
 	const { req, urls, sealer, options } = ctx;
 	const url = new URL(req.url);
