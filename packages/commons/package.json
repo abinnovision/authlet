@@ -35,12 +35,12 @@
 		"@abinnovision/eslint-config-base": "^3.4.2",
 		"@abinnovision/prettier-config": "^2.2.0",
 		"@internal/tsconfig": "workspace:*",
-		"@vitest/coverage-v8": "^5.0.3",
-		"eslint": "^10.12.0",
-		"prettier": "^3.9.9",
-		"typescript": "^6.0.3",
-		"vite": "^8.3.4",
-		"vitest": "^5.0.3",
-		"vitest-mock-extended": "^5.1.1"
+		"@vitest/coverage-v8": "^5.1.2",
+		"eslint": "^10.15.0",
+		"prettier": "^3.10.1",
+		"typescript": "^7.0.2",
+		"vite": "^8.4.0",
+		"vitest": "^5.1.2",
+		"vitest-mock-extended": "^6.0.1"
 	}
 }
