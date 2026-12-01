@@ -10,7 +10,7 @@ const CODE = {
 	redirectUri: "cursor://callback",
 	codeChallenge: "challenge",
 	resource: "https://cms.example.com/api/mcp",
-	tokens: { accessToken: "access", refreshToken: "refresh" },
+	refreshToken: "refresh",
 };
 
 describe("createSealer", () => {
@@ -100,7 +100,7 @@ describe("createSealer", () => {
 		},
 	);
 
-	it("expires a code after 60 seconds", async () => {
+	it("expires a code after 60 seconds plus 5 seconds of clock tolerance", async () => {
 		vi.useFakeTimers();
 		const sealer = createSealer(SECRET);
 		const value = await sealer.seal({
@@ -109,7 +109,7 @@ describe("createSealer", () => {
 			data: CODE,
 		});
 
-		vi.advanceTimersByTime(59_000);
+		vi.advanceTimersByTime(64_000);
 		await expect(
 			sealer.unseal({ issuer: ISSUER, type: "code", value }),
 		).resolves.toEqual(CODE);

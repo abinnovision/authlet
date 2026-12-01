@@ -1,7 +1,5 @@
 import { EncryptJWT, jwtDecrypt } from "jose";
 
-import type { IssuedTokens } from "./types.js";
-
 /**
  * Everything authlet hands to clients and browsers instead of storing it, keyed by seal type.
  * This is the complete list of state that leaves the server, encrypted.
@@ -20,13 +18,13 @@ interface SealedValues {
 		userId: string;
 	};
 
-	/** The authorization code, carrying the tokens the app issued on consent. */
+	/** The authorization code, carrying the refresh token the app issued on consent. */
 	code: {
 		clientId: string;
 		redirectUri: string;
 		codeChallenge: string;
 		resource: string;
-		tokens: IssuedTokens;
+		refreshToken: string;
 	};
 
 	/** The `refresh_token` handed to the client, wrapping the app's own refresh token. */
@@ -73,7 +71,11 @@ interface Sealer {
 const MIN_SECRET_LENGTH = 32;
 const encoder = new TextEncoder();
 
-const typHeader = (type: SealType): string => `authlet-${type}+jwt`;
+/** Versioned, so a later change to a value's shape can refuse old values instead of misreading them. */
+const typHeader = (type: SealType): string => `authlet-${type}.v1+jwt`;
+
+/** Seconds of clock skew allowed between instances, small against the 60-second code lifetime. */
+const CLOCK_TOLERANCE = 5;
 
 const deriveKey = async (secret: string): Promise<CryptoKey> => {
 	const material = await crypto.subtle.importKey(
@@ -160,6 +162,7 @@ const createSealer = (secret: string | CryptoKey): Sealer => {
 					{
 						issuer,
 						typ: typHeader(type),
+						clockTolerance: CLOCK_TOLERANCE,
 						keyManagementAlgorithms: ["dir"],
 						contentEncryptionAlgorithms: ["A256GCM"],
 					},

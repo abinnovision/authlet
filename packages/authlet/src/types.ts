@@ -20,15 +20,21 @@ export interface AuthletClient {
 	redirectUri: string;
 }
 
+/**
+ * What `issue` creates for a new authorization: only the app's refresh token. It is sealed into
+ * the code, and redeeming the code rotates it into the client's first token pair, so no access
+ * token ever travels through the browser.
+ */
+export interface IssuedGrant {
+	refreshToken: string;
+}
+
 /** Tokens created by the app. authlet passes them through and never inspects them. */
 export interface IssuedTokens {
 	accessToken: string;
 	expiresIn?: number;
 
-	/**
-	 * Required: redeeming the code rotates it (`kind: "code"`), which is what makes a stateless
-	 * code single-use. Wrapped in a sealed, client-bound value before it reaches the client.
-	 */
+	/** Required, so the next refresh rotates it. Wrapped in a sealed, client-bound value before it reaches the client. */
 	refreshToken: string;
 }
 
@@ -58,13 +64,16 @@ export interface RefreshTokensArgs {
 /** Token storage and minting, owned by the app. */
 export interface TokenHooks<TGrant, TUser extends AuthletUser> {
 	/**
-	 * Called when the user allows a client. The result is sealed into the authorization code.
-	 * `null` refuses the user (e.g. lost access since the consent page was shown), who is sent
-	 * to `consentPage?error=forbidden`.
+	 * Called when the user allows a client: stores the grant and returns a refresh token for it,
+	 * which is sealed into the authorization code. `null` refuses the user (e.g. lost access since
+	 * the consent page was shown), who is sent to `consentPage?error=forbidden`.
 	 */
-	issue: (args: IssueTokensArgs<TGrant, TUser>) => Promise<IssuedTokens | null>;
+	issue: (args: IssueTokensArgs<TGrant, TUser>) => Promise<IssuedGrant | null>;
 
-	/** Rotates a refresh token, invalidating the old one and its access token. `null` refuses it. */
+	/**
+	 * Rotates a refresh token into a new token pair, invalidating the old refresh token and any
+	 * access token issued with it. `null` refuses it. Redeeming a code goes through here too.
+	 */
 	refresh: (args: RefreshTokensArgs) => Promise<IssuedTokens | null>;
 }
 
@@ -96,15 +105,16 @@ export interface AuthletOptions<
 	getUser: (req: Request) => Promise<TUser | null>;
 
 	/**
-	 * Where to send a signed-out user. `returnTo` is the absolute authorization URL to come back
-	 * to. A relative result is resolved against the request URL.
+	 * Where to send a signed-out user. `returnTo` is the path and query of the authorization
+	 * request to come back to; it is relative, so it stays correct behind a proxy. A relative
+	 * result is sent as a relative `Location`.
 	 */
 	loginUrl: (returnTo: string, req: Request) => string;
 
 	/**
 	 * The app's consent page. authlet sends the browser there with `?consent=<sealed>`, which the
 	 * page reads with `readConsent` and submits to `decide`, or with `?error=<AuthorizeError>`.
-	 * A relative URL is resolved against the request URL.
+	 * A relative URL is sent as a relative `Location`, never resolved against the request URL.
 	 */
 	consentPage: Resolvable<string>;
 

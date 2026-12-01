@@ -3,7 +3,13 @@
  * matrix as the grant, picked on the consent page, and a Payload user from one of several
  * auth collections. Compiled by `typecheck`, never executed.
  */
-import type { Authlet, Consent, CreateAuthlet, IssuedTokens } from "./types.js";
+import type {
+	Authlet,
+	Consent,
+	CreateAuthlet,
+	IssuedGrant,
+	IssuedTokens,
+} from "./types.js";
 
 type Capabilities = Record<string, ("read" | "write")[]>;
 
@@ -17,15 +23,17 @@ declare const sessionUser: (req: Request) => Promise<McpUser | null>;
 declare const mint: (
 	user: McpUser,
 	grant: Capabilities,
-) => Promise<IssuedTokens | null>;
+) => Promise<IssuedGrant | null>;
 declare const rotate: (
 	refreshToken: string,
 	singleUse: boolean,
 ) => Promise<IssuedTokens | null>;
+declare const publicUrl: (path: string) => string;
 declare const parseCapabilities: (form: FormData) => Capabilities;
 
 const authlet = createAuthlet<Capabilities, McpUser>({
-	resource: (req) => `${new URL(req.url).origin}/api/mcp`,
+	// From trusted configuration, never from the request's Host header.
+	resource: () => publicUrl("/api/mcp"),
 	getUser: sessionUser,
 	loginUrl: (returnTo) =>
 		`/admin/login?redirect=${encodeURIComponent(returnTo)}`,

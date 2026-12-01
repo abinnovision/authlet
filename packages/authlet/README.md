@@ -49,16 +49,21 @@ export const POST = async (req: Request) => {
 ```
 
 `decide` checks the request (top-level same-origin form submission, no `Authorization` header,
-same user the consent was shown to), calls `tokens.issue({ user, client, grant, resource })` and
-seals the issued tokens into a 60-second authorization code. The grant itself never travels to the
-client: the app stores it with the tokens it issues and finds it again on refresh.
+same user the consent was shown to) and calls `tokens.issue({ user, client, grant, resource })`.
+The app stores the grant and returns only a refresh token for it, which is sealed into a
+60-second authorization code. No access token exists yet, so none travels through the browser,
+and the grant never leaves the server.
 
 `issue` may return `null` to refuse a user who lost access since the consent page was shown; the
 browser goes to `consentPage?error=forbidden` and the client gets nothing.
 
-Redeeming the code calls `tokens.refresh` with `kind: "code"`, which must refuse a refresh token
-that was already used. That is what makes a code single-use even though nothing about it is
-stored, and why `refresh` and `refreshToken` are required.
+Redeeming the code calls `tokens.refresh` with `kind: "code"`, which mints the client's first
+token pair and must refuse a refresh token that was already used. That is what makes a code
+single-use even though nothing about it is stored.
+
+A sealed consent stays valid for its 20 minutes, so the same user submitting the consent form
+twice creates two grants. That is harmless (same user, same client) but visible in the app's
+token store.
 
 ## Interface
 
@@ -73,11 +78,7 @@ const authlet = createAuthlet<Capabilities, McpUser>({
   consentPage: "/admin/mcp/authorize", // gets ?consent=… or ?error=…
   secret: process.env.AUTHLET_SECRET!, // >= 32 chars, or an AES-GCM CryptoKey
   tokens: {
-    issue: async ({ user, client, grant, resource }) => ({
-      accessToken,
-      expiresIn,
-      refreshToken,
-    }),
+    issue: async ({ user, client, grant, resource }) => ({ refreshToken }), // or null to refuse
     refresh: async ({ refreshToken, kind, client }) => rotated ?? null, // kind: "code" | "refresh"
   },
 });
@@ -118,8 +119,10 @@ With `resource: "https://cms.example.com/api/mcp"` the issuer is
 
 MCP clients try every AS metadata location and follow `resource_metadata` from the 401, so the
 first three rows are enough. Hosts that can serve root paths forward those requests to `handle`
-as well. The issuer in the metadata always equals the configured one exactly (canonical form, no
-trailing slash), which clients check.
+as well. The issuer and resource in the metadata always equal the configured ones exactly, which
+clients check, so values with a trailing slash, credentials, query or fragment are refused at
+setup instead of being rewritten. Requests are matched on their path only, so `handle` works
+behind a TLS-terminating proxy whose request URLs carry an internal scheme or host.
 
 ## Planned
 
@@ -133,6 +136,8 @@ trailing slash), which clients check.
 - RFC 8707 `resource` parameter validation on authorize and token requests, bound into the code.
 - Invalid client or redirect URI never redirects to the client; it goes to
   `consentPage?error=invalid_link`.
+- Loopback redirect URIs (`http://127.0.0.1/…`) match a registered one on any port (RFC 8252
+  section 7.3), since native clients pick a free port per sign-in.
 - `authlet/node`: a `node:http` / Express bridge.
 - A private example app that runs the flow against MCP Inspector, and end-to-end tests that drive
   it with `oauth4webapi` as a spec-compliant client.
