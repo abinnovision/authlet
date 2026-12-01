@@ -3,33 +3,38 @@
 A small, runtime-agnostic OAuth 2.1 authorization server for MCP endpoints, built only on Web
 `Request` and `Response`. Bring your own users, sessions and tokens.
 
-> **Status: pre-release.** `createAuthlet` and all endpoints work and pass an end-to-end run with
-> `oauth4webapi`; not yet published. See [Planned](#planned) for what is missing.
+> Status: pre-release, not yet published. `createAuthlet` and all endpoints work, and an
+> end-to-end run with `oauth4webapi` passes. [Planned](#planned) lists what is missing.
 
 ## Design
 
-- **Stateless.** Client IDs (from dynamic registration), consent forms, authorization codes and
-  refresh token wrappers are sealed as encrypted JWTs (jose, `dir` + `A256GCM`) bound to their type
-  and issuer, with expiry, and handed to the client. authlet stores nothing; the app's `tokens`
-  hooks own all persistence. [`src/seal.ts`](src/seal.ts) lists every sealed value.
-- **Works under a base path.** Every URL derives from the issuer, which defaults to
-  `${resource}/oauth`. Discovery works without routes at the site root (see below).
-- **The app owns the user.** `getUser` reads the browser session and returns the app's own user
-  type (`TUser`), which `tokens.issue` and the consent page receive back fully typed. authlet only
-  compares `id`, so it must be unique across the app (prefix it for several user collections).
-  Requests with an `Authorization` header never reach `getUser`, so a token can't approve a client
-  for itself.
-- **The app owns the consent screen.** authlet redirects to `consentPage?consent=…` (or
-  `?error=…` for a broken link); the page reads the request with `readConsent` and its POST handler
-  calls `decide`.
-- **Bring-your-own tokens.** authlet never validates access tokens. The MCP endpoint checks them with
-  the app's own auth and calls `challenge(req)` when there is none.
+authlet stores nothing. Client IDs from dynamic registration, consent forms, authorization codes
+and refresh token wrappers are encrypted JWTs (jose, `dir` + `A256GCM`) bound to their type and
+issuer, with an expiry, and the client or browser holds them. The app's `tokens` hooks own all
+persistence. [`src/seal.ts`](src/seal.ts) lists every sealed value.
+
+Every URL derives from the issuer, which defaults to `${resource}/oauth`, so discovery works under
+a base path without routes at the site root ([Base URLs](#base-urls)).
+
+The app owns the user. `getUser` reads the browser session and returns the app's own user type
+(`TUser`), and `tokens.issue` and the consent page get that type back. authlet only compares
+`id`, so it must be unique across the app; prefix it when there are several user collections.
+Requests with an `Authorization` header never reach `getUser`, so a token can't approve a client
+for itself.
+
+The app also owns the consent screen. authlet redirects to `consentPage?consent=…`, or to
+`?error=…` for a broken link. The page reads the request with `readConsent`, and its POST handler
+calls `decide`.
+
+Access tokens belong to the app too: authlet never validates them. The MCP endpoint checks them
+with the app's own auth and calls `challenge(req)` when there is none.
 
 ### App-specific grant data
 
 The consent screen can collect data of its own, such as the capability matrix a user picks for an
-MCP client. The app's consent POST handler parses and validates it, then passes it to `decide`. [`src/types.test-d.ts`](src/types.test-d.ts) writes this out for
-mcpx and is compiled by `yarn check`, so the example can't drift from the types:
+MCP client. The app's consent POST handler parses and validates it, then passes it to `decide`.
+[`src/types.test-d.ts`](src/types.test-d.ts) writes this out for mcpx, and `yarn check` compiles
+it, so the example can't drift from the types:
 
 ```ts
 const authlet = createAuthlet<Capabilities>({/* ... */});
@@ -50,30 +55,29 @@ export const POST = async (req: Request) => {
 
 `decide` checks the request (top-level same-origin form submission, no `Authorization` header,
 same user the consent was shown to) and calls `tokens.issue({ user, client, grant, resource })`.
-The app stores the grant and returns only a refresh token for it, which is sealed into a
-60-second authorization code (plus 5 seconds of clock tolerance). No access token exists yet, so none travels through the browser,
-and the grant never leaves the server.
+The app stores the grant and returns only a refresh token for it. authlet seals that token into
+an authorization code valid for 60 seconds, plus 5 seconds of clock tolerance. No access token
+exists yet, so none travels through the browser, and the grant never leaves the server.
 
 `issue` may return `null` to refuse a user who lost access since the consent page was shown; the
 browser goes to `consentPage?error=forbidden` and the client gets nothing.
 
 Redeeming the code calls `tokens.refresh` with `kind: "code"`, which mints the client's first
-token pair and must refuse a refresh token that was already used. That is what makes a code
-single-use even though nothing about it is stored.
+token pair and must refuse a refresh token that was already used. This makes a code single-use
+without authlet storing anything.
 
-A sealed consent stays valid for its 20 minutes, so the same user submitting the consent form
-twice creates two grants. That is harmless (same user, same client) but visible in the app's
-token store.
+A sealed consent stays valid for 20 minutes, so a user who submits the consent form twice creates
+two grants for the same client. Both show up in the app's token store.
 
 ## What the host app must do
 
-authlet checks everything it can see. These parts live in the app:
+authlet can't check these, because they happen in the app:
 
-1. **Make `kind: "code"` single-use atomically.** Mark the refresh token used with a
-   compare-and-set (a conditional update, not read-then-write), or two parallel redemptions of
-   one code both succeed. Never apply a reuse leeway to `kind: "code"`, and revoke the whole
-   token family when a used refresh token comes back (RFC 9700 section 4.14).
-2. **Treat the consent page as a security boundary.**
+1. Make `kind: "code"` single-use atomically. Mark the refresh token used with a compare-and-set
+   (a conditional update rather than a read followed by a write), or two parallel redemptions of
+   one code both succeed. Never apply a reuse leeway to `kind: "code"`, and revoke the whole token
+   family when a used refresh token comes back (RFC 9700 section 4.14).
+2. Treat the consent page as a security boundary:
    - Show the client name as unverified: anyone can register any name.
    - Show the redirect URI's host (`new URL(client.redirectUri).host`), which is where the code
      goes.
@@ -81,13 +85,13 @@ authlet checks everything it can see. These parts live in the app:
      (the URL carries the sealed consent).
    - Never skip the page for a client the user allowed before: every registration gets a new
      `client_id`, so there is no stable client identity to remember.
-3. **Only follow a `returnTo` that starts with a single `/`** on the login page. authlet always
-   passes a relative path, but the login page itself must not become an open redirect.
-4. **Use a session cookie with `SameSite=Lax` or stricter.** `decide` refuses cross-site
-   submissions using `Sec-Fetch-*` headers, and the `Origin` header in browsers without them.
-5. **Use a random secret** of at least 32 bytes (or a generated `CryptoKey`) and keep it out of
-   source control. Anyone with it can forge client IDs and consents. There is no key rotation yet.
-6. **Derive a function-valued `resource` or `issuer` only from trusted configuration**, never
+3. On the login page, only follow a `returnTo` that starts with a single `/`. authlet always
+   passes a relative path, but the login page must not become an open redirect.
+4. Use a session cookie with `SameSite=Lax` or stricter. `decide` refuses cross-site submissions
+   by their `Sec-Fetch-*` headers, or by `Origin` in browsers that don't send those.
+5. Use a random secret of at least 32 bytes, or a generated `CryptoKey`, and keep it out of source
+   control. Anyone with it can forge client IDs and consents, and there is no key rotation yet.
+6. Derive a function-valued `resource` or `issuer` from trusted configuration only. Never take it
    from `Host` or `X-Forwarded-*` headers without an allowlist.
 
 ## Interface
@@ -153,14 +157,18 @@ With `resource: "https://cms.example.com/api/mcp"` the issuer is
 | `/.well-known/oauth-protected-resource/api/mcp`         | resource metadata (RFC 9728 default)          | yes, optional     |
 
 MCP clients try every AS metadata location and follow `resource_metadata` from the 401, so the
-first three rows are enough. Hosts that can serve root paths forward those requests to `handle`
-as well. The issuer and resource in the metadata always equal the configured ones exactly, which
-clients check, so a value the URL parser would rewrite (trailing slash, credentials, query,
-fragment, uppercase host, default port, dot segments) is refused: fixed strings at setup,
-functions on each request. Requests are matched on their path only, so `handle` works behind a
-TLS-terminating proxy whose request URLs carry an internal scheme or host, as long as the proxy
-keeps the public path. An issuer at a host root claims `/authorize`, `/token` and `/register`,
-so pass `handle` only that host's requests.
+first three rows are enough. Hosts that can serve root paths can forward those requests to
+`handle` as well.
+
+Clients check that the issuer and resource in the metadata match exactly. authlet therefore
+refuses a value the URL parser would change: a trailing slash, credentials, a query or fragment,
+an uppercase host, a default port or dot segments. Fixed strings are checked at setup, functions
+on each request.
+
+`handle` matches requests on their path only, so it works behind a TLS-terminating proxy whose
+request URLs carry an internal scheme or host, as long as the proxy keeps the public path. An
+issuer at a host root claims `/authorize`, `/token` and `/register`, so pass `handle` only that
+host's requests.
 
 ## Planned
 

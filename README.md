@@ -29,18 +29,18 @@ packages/
 
 ### Decision: a Yarn workspace monorepo with one published package
 
-Created from the service template, whose apps (NestJS backend, React web app, Docker, per-checkout
-ports, OCI publishing) don't apply to a library and were removed. The workspace and Turbo setup
-stays, for two reasons:
+The repository started from the service template. Its apps (NestJS backend, React web app,
+Docker, per-checkout ports, OCI publishing) don't apply to a library, so they were removed. The
+workspace and Turbo setup stay for two reasons.
 
-- **There is a planned second workspace, it just isn't published.** An example app that runs the
-  full flow against a real MCP client (MCP Inspector) is the only honest end-to-end test of an
-  authorization server, and it needs its own dependencies (a server, an MCP SDK) that must not leak
-  into the package. That is a private `apps/example`, the same shape as the examples in
-  `payloadcms-commons`.
-- **It matches the organisation's other package repos**, so CI (`app-stack-v2`, `publish-npm-v2`),
-  tallyrelease and the tooling work unchanged, and a second published package needs no
-  restructuring.
+First, a second workspace is planned, though it won't be published: a private `apps/example`
+that runs the full flow against MCP Inspector over real HTTP. It needs its own dependencies (a
+server, the MCP SDK), which must stay out of the package. `payloadcms-commons` keeps its examples
+the same way.
+
+Second, the layout matches the organisation's other package repositories. CI (`app-stack-v2`,
+`publish-npm-v2`), tallyrelease and the tooling work unchanged, and a second published package
+would need no restructuring.
 
 The candidates for further packages are subpath exports of `authlet` instead:
 
@@ -52,5 +52,5 @@ The candidates for further packages are subpath exports of `authlet` instead:
 | Conformance / test kit                 | `authlet/testing`      | Drives an `Authlet` through the flow with plain `Request`s. A separate package only if it grows a test-runner dependency. |
 | Examples / playground                  | private `apps/example` | Not published, see above.                                                                                                 |
 
-A subpath that needs a dependency (an optional peer) is the point at which it should move into its
-own package; until then one version and one changelog is simpler for consumers.
+A subpath moves into its own package once it needs a dependency, such as an optional peer. Until
+then, one version and one changelog are simpler for consumers.

@@ -23,15 +23,15 @@ yarn turbo test-unit --filter=authlet
 - New entry points are subpath exports in `package.json` (`authlet/node`, ...), not new packages,
   until they need a dependency.
 - Everything the server hands to a client (client IDs, consent, codes, refresh wrappers) is
-  sealed with `src/seal.ts`, whose `SealedValues` lists them all. Nothing is stored by authlet
-  itself.
+  sealed with `src/seal.ts`, whose `SealedValues` lists them all. authlet stores nothing itself.
 - Every URL comes from `src/urls.ts` (`deriveUrls`, `matchEndpoint`), never built by hand, so the
   issuer stays canonical and base paths keep working.
 
 ## Testing
 
 Unit tests are `*.spec.ts` next to the source, run by `packages/authlet/vitest.config.ts`
-(project `authlet#unit`), discovered by the root `vitest.config.ts`.
+(project `authlet#unit`), discovered by the root `vitest.config.ts`. `src/conformance.spec.ts`
+drives the whole flow through `oauth4webapi`; `src/types.test-d.ts` is only type-checked.
 
 ## Git
 
