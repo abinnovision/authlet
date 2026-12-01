@@ -43,6 +43,11 @@ describe("deriveUrls", () => {
 		"https://cms.example.com/mcp/",
 		"https://cms.example.com/",
 		"https://user:pw@cms.example.com/mcp",
+		"https://CMS.example.com/mcp",
+		"https://cms.example.com:443/mcp",
+		"https://cms.example.com/a/../mcp",
+		"https://cms.example.com/mcp?",
+		"https://cms.example.com/mcp#",
 		"/api/mcp",
 	])("rejects the resource %s", (resource) => {
 		expect(() => deriveUrls({ resource })).toThrow(/resource/);

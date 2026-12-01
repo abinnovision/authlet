@@ -51,7 +51,7 @@ export const POST = async (req: Request) => {
 `decide` checks the request (top-level same-origin form submission, no `Authorization` header,
 same user the consent was shown to) and calls `tokens.issue({ user, client, grant, resource })`.
 The app stores the grant and returns only a refresh token for it, which is sealed into a
-60-second authorization code. No access token exists yet, so none travels through the browser,
+60-second authorization code (plus 5 seconds of clock tolerance). No access token exists yet, so none travels through the browser,
 and the grant never leaves the server.
 
 `issue` may return `null` to refuse a user who lost access since the consent page was shown; the
@@ -97,7 +97,7 @@ The full types are in [`src/types.ts`](src/types.ts).
 - `src/types.ts`: the public types, including the `CreateAuthlet` signature.
 - `src/types.test-d.ts`: mcpx's usage, type-checked against them.
 - `src/seal.ts`: the sealer, typed per sealed value (jose JWE, HKDF-derived key, `typ` and `iss`
-  checked on unseal, fixed lifetimes: consent 20 min, code 60 s).
+  checked on unseal, fixed lifetimes: consent 20 min, code 60 s, each plus 5 s clock tolerance).
 - `src/urls.ts`: issuer and resource canonicalisation, endpoint URLs, and matching a request to
   an endpoint, including every discovery location.
 - `src/redirect-uri.ts`: redirect URI validation (https; http only to loopback; app schemes;
@@ -120,9 +120,12 @@ With `resource: "https://cms.example.com/api/mcp"` the issuer is
 MCP clients try every AS metadata location and follow `resource_metadata` from the 401, so the
 first three rows are enough. Hosts that can serve root paths forward those requests to `handle`
 as well. The issuer and resource in the metadata always equal the configured ones exactly, which
-clients check, so values with a trailing slash, credentials, query or fragment are refused at
-setup instead of being rewritten. Requests are matched on their path only, so `handle` works
-behind a TLS-terminating proxy whose request URLs carry an internal scheme or host.
+clients check, so a value the URL parser would rewrite (trailing slash, credentials, query,
+fragment, uppercase host, default port, dot segments) is refused: fixed strings at setup,
+functions on each request. Requests are matched on their path only, so `handle` works behind a
+TLS-terminating proxy whose request URLs carry an internal scheme or host, as long as the proxy
+keeps the public path. An issuer at a host root claims `/authorize`, `/token` and `/register`,
+so pass `handle` only that host's requests.
 
 ## Planned
 

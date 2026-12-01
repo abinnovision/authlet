@@ -66,7 +66,9 @@ export interface TokenHooks<TGrant, TUser extends AuthletUser> {
 	/**
 	 * Called when the user allows a client: stores the grant and returns a refresh token for it,
 	 * which is sealed into the authorization code. `null` refuses the user (e.g. lost access since
-	 * the consent page was shown), who is sent to `consentPage?error=forbidden`.
+	 * the consent page was shown), who is sent to `consentPage?error=forbidden`. Give that refresh
+	 * token a short lifetime until its first `kind: "code"` rotation, since a code that is never
+	 * redeemed leaves it unused.
 	 */
 	issue: (args: IssueTokensArgs<TGrant, TUser>) => Promise<IssuedGrant | null>;
 
@@ -85,16 +87,21 @@ export interface AuthletOptions<
 	TUser extends AuthletUser = AuthletUser,
 > {
 	/**
-	 * The protected resource, the MCP endpoint URL. Absolute https (http only to loopback), no
-	 * query or fragment; a trailing slash is dropped. A function must not derive it from an
-	 * untrusted `Host` header.
+	 * The protected resource, the MCP endpoint URL, in canonical form: absolute https (http only
+	 * to loopback), no credentials, query, fragment or trailing slash, lowercase host, no default
+	 * port. Anything else is refused, not rewritten, since clients compare it exactly. Fixed
+	 * strings are checked at setup, functions on each request. A function must not derive it
+	 * from an untrusted `Host` header.
 	 */
 	resource: Resolvable<string>;
 
 	/**
 	 * The authorization server URL, under the same rules. Every endpoint and metadata document is
 	 * served below it, so a base path such as `/api/mcp/oauth` needs no route at the site root.
-	 * Default `${resource}/oauth`.
+	 * Default `${resource}/oauth`. Requests are matched on their path only (to work behind
+	 * TLS-terminating proxies), so an issuer at a host root (`https://auth.example.com`) claims
+	 * `/authorize`, `/token` and `/register`: only pass `handle` requests for that host then.
+	 * Proxies must keep the public path; one that strips a prefix breaks matching.
 	 */
 	issuer?: Resolvable<string>;
 
@@ -164,8 +171,8 @@ export interface Authlet<
 	) => Promise<Consent<TUser> | null>;
 
 	/**
-	 * Answers the consent form, from its POST handler. `allow: true` issues tokens and redirects
-	 * to the client with a code; `allow: false` redirects with `access_denied`. It refuses requests
+	 * Answers the consent form, from its POST handler. `allow: true` calls `tokens.issue` and
+	 * redirects to the client with a code carrying the issued refresh token; `allow: false` redirects with `access_denied`. It refuses requests
 	 * that aren't a top-level same-origin form submission (`Sec-Fetch-Dest`, `Sec-Fetch-Site`),
 	 * carry an `Authorization` header, or come from a different user than the consent was shown to.
 	 */

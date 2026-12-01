@@ -24,32 +24,31 @@ type AuthletEndpoint =
 	| "resourceMetadata";
 
 /**
- * Parses an issuer or resource URL into its canonical form: https (or http to a loopback host,
- * for local development), no credentials, query, fragment or trailing slash. Clients compare
- * the issuer and the resource exactly, so a value is refused rather than silently rewritten.
+ * Checks that an issuer or resource URL is already in canonical form: https (or http to a
+ * loopback host, for local development), no credentials, query, fragment or trailing slash,
+ * lowercase host, no default port, no dot segments. Clients compare the issuer and the
+ * resource exactly, so anything the URL parser would rewrite is refused, not rewritten.
  */
 const canonicalUrl = (value: string, name: string): string => {
 	// URL.canParse rather than URL.parse, which needs Node 22.1.
 	const url = URL.canParse(value) ? new URL(value) : null;
 
+	const canonical = url && url.origin + url.pathname.replace(/\/+$/, "");
+
 	if (
 		!url ||
-		url.username ||
-		url.password ||
-		url.search ||
-		url.hash ||
-		value.endsWith("/") ||
+		canonical !== value ||
 		!(
 			url.protocol === "https:" ||
 			(url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))
 		)
 	) {
 		throw new Error(
-			`The authlet ${name} must be an absolute https URL without credentials, query, fragment or trailing slash, got "${value}".`,
+			`The authlet ${name} must be a canonical absolute https URL (no credentials, query, fragment or trailing slash; lowercase host; no default port), got "${value}"${canonical && canonical !== value ? `, did you mean "${canonical}"?` : "."}`,
 		);
 	}
 
-	return url.origin + (url.pathname === "/" ? "" : url.pathname);
+	return canonical;
 };
 
 /** Derives all URLs. The issuer defaults to `${resource}/oauth`. */
