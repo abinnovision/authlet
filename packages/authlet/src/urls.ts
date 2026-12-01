@@ -8,6 +8,9 @@ interface AuthletUrls {
 	tokenEndpoint: string;
 	registrationEndpoint: string;
 
+	/** An empty key set: OpenID discovery requires `jwks_uri`, though no ID tokens are issued. */
+	jwksUri: string;
+
 	/**
 	 * The protected resource metadata (RFC 9728) that `challenge` points to. It sits below the
 	 * issuer, so a host mounted under a base path needs no route at the site root: MCP clients
@@ -20,6 +23,7 @@ type AuthletEndpoint =
 	| "authorize"
 	| "token"
 	| "register"
+	| "jwks"
 	| "authorizationServerMetadata"
 	| "resourceMetadata";
 
@@ -65,6 +69,7 @@ const deriveUrls = (args: {
 		authorizationEndpoint: `${issuer}/authorize`,
 		tokenEndpoint: `${issuer}/token`,
 		registrationEndpoint: `${issuer}/register`,
+		jwksUri: `${issuer}/jwks`,
 		resourceMetadata: `${issuer}/.well-known/oauth-protected-resource`,
 	};
 };
@@ -91,6 +96,7 @@ const matchEndpoint = (
 		[urls.authorizationEndpoint, "authorize"],
 		[urls.tokenEndpoint, "token"],
 		[urls.registrationEndpoint, "register"],
+		[urls.jwksUri, "jwks"],
 		[
 			`${urls.issuer}/.well-known/openid-configuration`,
 			"authorizationServerMetadata",

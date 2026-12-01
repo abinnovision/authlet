@@ -12,6 +12,7 @@ describe("deriveUrls", () => {
 					"https://cms.example.com/api/mcp/oauth/authorize",
 				tokenEndpoint: "https://cms.example.com/api/mcp/oauth/token",
 				registrationEndpoint: "https://cms.example.com/api/mcp/oauth/register",
+				jwksUri: "https://cms.example.com/api/mcp/oauth/jwks",
 				resourceMetadata:
 					"https://cms.example.com/api/mcp/oauth/.well-known/oauth-protected-resource",
 			},
@@ -73,6 +74,7 @@ describe("matchEndpoint", () => {
 		],
 		["https://cms.example.com/api/mcp/oauth/token", "token"],
 		["https://cms.example.com/api/mcp/oauth/register", "register"],
+		["https://cms.example.com/api/mcp/oauth/jwks", "jwks"],
 		// Below the base path: no root route needed.
 		[
 			"https://cms.example.com/api/mcp/oauth/.well-known/openid-configuration",

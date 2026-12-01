@@ -21,7 +21,7 @@ const BLOCKED_PROTOCOLS = new Set([
  * unencrypted), and app schemes such as `cursor://` that desktop clients register. Fragments
  * are rejected, as OAuth requires.
  */
-export const isValidRedirectUri = (uri: unknown): uri is string => {
+const isValidRedirectUri = (uri: unknown): uri is string => {
 	if (typeof uri !== "string" || uri.includes("#") || !URL.canParse(uri)) {
 		return false;
 	}
@@ -33,4 +33,39 @@ export const isValidRedirectUri = (uri: unknown): uri is string => {
 		: !BLOCKED_PROTOCOLS.has(protocol);
 };
 
-export { LOOPBACK_HOSTS };
+/** The URI without its port when it is http to a loopback host, otherwise `null`. */
+const loopbackWithoutPort = (uri: string): string | null => {
+	if (!URL.canParse(uri)) {
+		return null;
+	}
+
+	const url = new URL(uri);
+
+	if (url.protocol !== "http:" || !LOOPBACK_HOSTS.has(url.hostname)) {
+		return null;
+	}
+
+	url.port = "";
+
+	return url.href;
+};
+
+/**
+ * Whether a requested redirect URI is one the client registered: an exact match, or for http
+ * to a loopback host a match on everything but the port (RFC 8252 section 7.3), since native
+ * clients pick a free port per sign-in.
+ */
+const isRegisteredRedirectUri = (
+	requested: string,
+	registered: readonly string[],
+): boolean => {
+	const loopback = loopbackWithoutPort(requested);
+
+	return registered.some(
+		(uri) =>
+			uri === requested ||
+			(loopback !== null && loopbackWithoutPort(uri) === loopback),
+	);
+};
+
+export { isRegisteredRedirectUri, isValidRedirectUri, LOOPBACK_HOSTS };

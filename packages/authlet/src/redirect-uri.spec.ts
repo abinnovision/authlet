@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isValidRedirectUri } from "./redirect-uri.js";
+import { isRegisteredRedirectUri, isValidRedirectUri } from "./redirect-uri.js";
 
 describe("isValidRedirectUri", () => {
 	it.each([
@@ -31,5 +31,31 @@ describe("isValidRedirectUri", () => {
 		42,
 	])("rejects %s", (uri) => {
 		expect(isValidRedirectUri(uri)).toBe(false);
+	});
+});
+
+describe("isRegisteredRedirectUri", () => {
+	const registered = [
+		"https://client.example.com/callback",
+		"http://127.0.0.1:3000/callback",
+	];
+
+	it.each([
+		"https://client.example.com/callback",
+		"http://127.0.0.1:3000/callback",
+		"http://127.0.0.1:51234/callback",
+		"http://127.0.0.1/callback",
+	])("accepts %s", (uri) => {
+		expect(isRegisteredRedirectUri(uri, registered)).toBe(true);
+	});
+
+	it.each([
+		"https://client.example.com:8443/callback",
+		"https://client.example.com/other",
+		"http://127.0.0.1:3000/other",
+		"http://localhost:3000/callback",
+		"not a url",
+	])("rejects %s", (uri) => {
+		expect(isRegisteredRedirectUri(uri, registered)).toBe(false);
 	});
 });
