@@ -1,4 +1,4 @@
-import { json, oauthError } from "../http.js";
+import { json, oauthError, readBody } from "../http.js";
 import { verifyCodeChallenge } from "../pkce.js";
 
 import type { Context } from "../context.js";
@@ -87,7 +87,13 @@ const REQUIRED_PARAMS = {
 const token = async <TGrant, TUser extends AuthletUser>(
 	ctx: Context<TGrant, TUser>,
 ): Promise<Response> => {
-	const form = new URLSearchParams(await ctx.req.text());
+	const body = await readBody(ctx.req);
+
+	if (body === null) {
+		return oauthError("invalid_request");
+	}
+
+	const form = new URLSearchParams(body);
 	const grantType = form.get("grant_type");
 	const clientId = form.get("client_id");
 

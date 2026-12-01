@@ -65,15 +65,27 @@ const readConsent = async <TGrant, TUser extends AuthletUser>(
 /**
  * Whether the request is a top-level form submission from this site. The consent page may be
  * framed by other sites or copied to them; browsers send `Sec-Fetch-*` headers to tell. Older
- * browsers that send none get through, so the consent page should also refuse to be framed.
+ * browsers without them must at least send no foreign `Origin`: the request's own origin, or
+ * the issuer's for requests that reach the app through a proxy. The consent page should also
+ * refuse to be framed.
  */
-const isSameOriginNavigation = (req: Request): boolean => {
+const isSameOriginNavigation = (req: Request, issuer: string): boolean => {
 	const destination = req.headers.get("Sec-Fetch-Dest");
 	const site = req.headers.get("Sec-Fetch-Site");
+	const origin = req.headers.get("Origin");
+
+	if (destination && destination !== "document") {
+		return false;
+	}
+
+	if (site) {
+		return site === "same-origin";
+	}
 
 	return (
-		(!destination || destination === "document") &&
-		(!site || site === "same-origin")
+		!origin ||
+		origin === new URL(req.url).origin ||
+		origin === new URL(issuer).origin
 	);
 };
 
@@ -81,7 +93,7 @@ const decide = async <TGrant, TUser extends AuthletUser>(
 	ctx: Context<TGrant, TUser>,
 	args: DecideArgs<TGrant>,
 ): Promise<Response> => {
-	if (!isSameOriginNavigation(ctx.req)) {
+	if (!isSameOriginNavigation(ctx.req, ctx.urls.issuer)) {
 		return new Response(null, { status: 403 });
 	}
 

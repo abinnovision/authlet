@@ -405,6 +405,18 @@ describe("createAuthlet", () => {
 			});
 		});
 
+		it("refuses an oversized body", async () => {
+			const { authlet } = setup();
+			const res = await register(authlet, {
+				redirect_uris: [REDIRECT_URI],
+				client_name: "x".repeat(20_000),
+			});
+
+			await expect(res.json()).resolves.toEqual({
+				error: "invalid_client_metadata",
+			});
+		});
+
 		it("names an unnamed client", async () => {
 			const { authlet } = setup();
 			const res = await register(authlet, { redirect_uris: [REDIRECT_URI] });
@@ -426,6 +438,7 @@ describe("createAuthlet", () => {
 			["the plain challenge method", { code_challenge_method: "plain" }],
 			["another response type", { response_type: "token" }],
 			["another resource", { resource: "https://other.example.com/mcp" }],
+			["an oversized state", { state: "x".repeat(1025) }],
 		])("never redirects to the client for %s", async (_, overrides) => {
 			const { authlet } = setup();
 			const { client_id: clientId } = (await (
@@ -538,6 +551,46 @@ describe("createAuthlet", () => {
 			).resolves.toBeNull();
 		});
 
+		it.each([
+			[
+				"a framed submission",
+				{ "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" },
+			],
+			[
+				"an old browser posting from another site",
+				{ Origin: "https://evil.example.com" },
+			],
+		])("refuses %s", async (_, headers) => {
+			const { authlet } = setup();
+			const { consent } = await authorizeCode(authlet);
+			const res = await authlet.decide(
+				new Request("https://cms.example.com/consent", {
+					method: "POST",
+					headers: { Cookie: "session=alice", ...headers },
+				}),
+				{ consent, allow: false },
+			);
+
+			expect(res.status).toBe(403);
+		});
+
+		it.each([
+			["from the request's origin", "http://10.0.0.5:3000"],
+			["from the issuer's origin behind a proxy", "https://cms.example.com"],
+		])("accepts an old browser posting %s", async (_, origin) => {
+			const { authlet } = setup();
+			const { consent } = await authorizeCode(authlet);
+			const res = await authlet.decide(
+				new Request("http://10.0.0.5:3000/consent", {
+					method: "POST",
+					headers: { Cookie: "session=alice", Origin: origin },
+				}),
+				{ consent, allow: false },
+			);
+
+			expect(res.status).toBe(303);
+		});
+
 		it("tells the client when the user denies", async () => {
 			const { authlet } = setup();
 			const { consent } = await authorizeCode(authlet);
@@ -587,6 +640,17 @@ describe("createAuthlet", () => {
 			await expect(res.json()).resolves.toEqual({ error });
 		});
 
+		it("refuses an oversized body", async () => {
+			const { authlet } = setup();
+			const res = await tokenRequest(authlet, {
+				grant_type: "refresh_token",
+				client_id: "x",
+				refresh_token: "x".repeat(20_000),
+			});
+
+			await expect(res.json()).resolves.toEqual({ error: "invalid_request" });
+		});
+
 		it("refuses a refresh token presented by another client", async () => {
 			const { authlet } = setup();
 			const { clientId, code } = await authorizeCode(authlet);
@@ -617,6 +681,15 @@ describe("createAuthlet", () => {
 				}),
 			).toThrow(/did you mean "https:\/\/cms\.example\.com\/api\/mcp"/);
 		});
+
+		it.each(["//evil.example.com/consent", "/\\evil.example.com", "consent"])(
+			"refuses the relative consent page %s at setup",
+			(consentPage) => {
+				expect(() => createAuthlet({ ...setupOptions(), consentPage })).toThrow(
+					/single "\/"/,
+				);
+			},
+		);
 
 		it("resolves the resource and issuer per request", async () => {
 			const authlet = createAuthlet({

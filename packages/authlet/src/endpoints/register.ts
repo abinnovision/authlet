@@ -1,8 +1,16 @@
-import { json, oauthError } from "../http.js";
+import { json, oauthError, readBody } from "../http.js";
 import { isValidRedirectUri } from "../redirect-uri.js";
 
 import type { Context } from "../context.js";
 import type { AuthletUser } from "../types.js";
+
+const parseJson = (text: string): unknown => {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return null;
+	}
+};
 
 const DEFAULT_CLIENT_NAME = "An MCP client";
 
@@ -23,7 +31,8 @@ const register = async ({
 	Context<unknown, AuthletUser>,
 	"req" | "urls" | "sealer"
 >): Promise<Response> => {
-	const body: unknown = await req.json().catch(() => null);
+	const text = await readBody(req);
+	const body: unknown = text === null ? null : parseJson(text);
 
 	if (typeof body !== "object" || body === null) {
 		return oauthError("invalid_client_metadata");

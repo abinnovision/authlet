@@ -6,6 +6,8 @@ import { isRegisteredRedirectUri } from "../redirect-uri.js";
 import type { Context } from "../context.js";
 import type { AuthletUser } from "../types.js";
 
+const MAX_STATE_LENGTH = 1024;
+
 /**
  * The authorization endpoint. A valid request from a signed-in browser user goes to the app's
  * consent page with a sealed consent; a signed-out user goes to the login page first.
@@ -32,6 +34,7 @@ const authorize = async <TGrant, TUser extends AuthletUser>(
 		params.get("redirect_uri") ??
 		(client?.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
 	const codeChallenge = params.get("code_challenge");
+	const state = params.get("state");
 
 	// RFC 8707: clients name the resource; absent means the only one there is.
 	const resource = params.get("resource") ?? urls.resource;
@@ -45,7 +48,9 @@ const authorize = async <TGrant, TUser extends AuthletUser>(
 		params.get("code_challenge_method") !== "S256" ||
 		!codeChallenge ||
 		!isCodeChallenge(codeChallenge) ||
-		resource !== urls.resource
+		resource !== urls.resource ||
+		// It travels inside the sealed consent and back to the client, so it stays bounded.
+		(state?.length ?? 0) > MAX_STATE_LENGTH
 	) {
 		return toConsentPage(ctx, { error: "invalid_link" });
 	}
@@ -56,7 +61,6 @@ const authorize = async <TGrant, TUser extends AuthletUser>(
 		return redirect(options.loginUrl(url.pathname + url.search, req));
 	}
 
-	const state = params.get("state");
 	const consent = await sealer.seal({
 		issuer: urls.issuer,
 		type: "consent",

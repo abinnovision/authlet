@@ -8,7 +8,7 @@ import {
 } from "./endpoints/metadata.js";
 import { register } from "./endpoints/register.js";
 import { token } from "./endpoints/token.js";
-import { methodNotAllowed, preflight } from "./http.js";
+import { methodNotAllowed, preflight, withParams } from "./http.js";
 import { createSealer } from "./seal.js";
 import { deriveUrls, matchEndpoint } from "./urls.js";
 
@@ -55,6 +55,11 @@ const createAuthlet: CreateAuthlet = <TGrant, TUser extends AuthletUser>(
 			resource: options.resource,
 			...(options.issuer === undefined ? {} : { issuer: options.issuer }),
 		});
+	}
+
+	// A fixed consent page is checked at setup: a relative one must start with a single "/".
+	if (typeof options.consentPage === "string") {
+		withParams(options.consentPage, {});
 	}
 
 	const routes: Record<AuthletEndpoint, Route<TGrant, TUser>> = {
