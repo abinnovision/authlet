@@ -87,7 +87,7 @@ export interface AuthletOptions<
 	TUser extends AuthletUser = AuthletUser,
 > {
 	/**
-	 * The protected resource, the MCP endpoint URL, in canonical form: absolute https (http only
+	 * The protected resource (an API or MCP endpoint URL) in canonical form: absolute https (http only
 	 * to loopback), no credentials, query, fragment or trailing slash, lowercase host, no default
 	 * port. Clients compare it exactly, so any other form is refused. Fixed
 	 * strings are checked at setup, functions on each request. A function must not derive it
@@ -159,8 +159,8 @@ export interface Authlet<
 	handle: (req: Request) => Promise<Response | null>;
 
 	/**
-	 * The 401 for an MCP request without a valid token. Its `resource_metadata` points below the
-	 * issuer, which MCP clients must follow, so discovery works under a base path.
+	 * The 401 for a request to the resource without a valid token. Its `resource_metadata` points
+	 * below the issuer, which RFC 9728 clients follow, so discovery works under a base path.
 	 */
 	challenge: (req: Request) => Response;
 

@@ -24,7 +24,7 @@ import type { AuthletEndpoint } from "./urls.js";
 interface Route<TGrant, TUser extends AuthletUser> {
 	method: "GET" | "POST";
 
-	/** Called from browsers by clients such as MCP Inspector, so CORS preflights are answered. */
+	/** Called from browser-based clients (MCP Inspector, single-page apps), so CORS preflights are answered. */
 	cors: boolean;
 	run: (ctx: Context<TGrant, TUser>) => Promise<Response> | Response;
 }
