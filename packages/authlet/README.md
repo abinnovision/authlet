@@ -25,8 +25,7 @@ A small, runtime-agnostic OAuth 2.1 authorization server for MCP endpoints, buil
 ### App-specific grant data
 
 The consent screen can collect data of its own, such as the capability matrix a user picks for an
-MCP client. The app's consent POST handler parses and validates it, then passes it to `decide`
-(`null` denies the client). [`src/types.test-d.ts`](src/types.test-d.ts) writes this out for
+MCP client. The app's consent POST handler parses and validates it, then passes it to `decide`. [`src/types.test-d.ts`](src/types.test-d.ts) writes this out for
 mcpx and is compiled by `yarn check`, so the example can't drift from the types:
 
 ```ts
@@ -35,10 +34,14 @@ const authlet = createAuthlet<Capabilities>({/* ... */});
 // The consent form's POST handler, in the app
 export const POST = async (req: Request) => {
   const form = await req.formData();
-  const grant =
-    form.get("decision") === "allow" ? parseCapabilities(form) : null;
+  const consent = String(form.get("consent"));
 
-  return authlet.decide(req, { consent: String(form.get("consent")), grant });
+  return authlet.decide(
+    req,
+    form.get("decision") === "allow"
+      ? { consent, allow: true, grant: parseCapabilities(form) }
+      : { consent, allow: false },
+  );
 };
 ```
 
@@ -47,8 +50,12 @@ same user the consent was shown to), calls `tokens.issue({ user, client, grant, 
 seals the issued tokens into a 60-second authorization code. The grant itself never travels to the
 client: the app stores it with the tokens it issues and finds it again on refresh.
 
-Redeeming the code calls `tokens.refresh` with `reuseInterval: 0`, so a code works only once even
-though nothing about it is stored.
+`issue` may return `null` to refuse a user who lost access since the consent page was shown; the
+browser goes to `consentPage?error=forbidden` and the client gets nothing.
+
+Redeeming the code calls `tokens.refresh` with `kind: "code"`, which must refuse a refresh token
+that was already used. That is what makes a code single-use even though nothing about it is
+stored, and why `refresh` and `refreshToken` are required.
 
 ## Interface
 
@@ -68,14 +75,15 @@ const authlet = createAuthlet<Capabilities, McpUser>({
       expiresIn,
       refreshToken,
     }),
-    refresh: async ({ refreshToken, reuseInterval, client }) => rotated ?? null,
+    refresh: async ({ refreshToken, kind, client }) => rotated ?? null, // kind: "code" | "refresh"
   },
 });
 
 authlet.handle(req); // Promise<Response | null>: OAuth endpoints, AS and resource metadata
 authlet.challenge(req); // 401 with WWW-Authenticate: Bearer resource_metadata="..."
 authlet.readConsent(req, consent); // Promise<Consent<McpUser> | null>, for rendering the consent page
-authlet.decide(req, { consent, grant }); // Promise<Response>: code redirect, or access_denied for null
+authlet.decide(req, { consent, allow: true, grant }); // Promise<Response>: redirect with a code
+authlet.decide(req, { consent, allow: false }); // Promise<Response>: redirect with access_denied
 ```
 
 The full types are in [`src/types.ts`](src/types.ts).
@@ -86,7 +94,7 @@ The full types are in [`src/types.ts`](src/types.ts).
 - `src/types.test-d.ts`: mcpx's usage, type-checked against them.
 - `src/seal.ts`: the AES-256-GCM sealer (WebCrypto, HKDF-derived key, type as associated data).
 - `src/redirect-uri.ts`: redirect URI validation (https; http only to loopback; app schemes;
-  no `javascript:`, `data:` or fragments).
+  no browser-handled schemes such as `javascript:`, `data:`, `blob:`, `file:`; no fragments).
 
 ## Planned
 

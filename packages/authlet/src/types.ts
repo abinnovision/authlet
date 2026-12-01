@@ -25,15 +25,18 @@ export interface IssuedTokens {
 	accessToken: string;
 	expiresIn?: number;
 
-	/** Wrapped in a sealed, client-bound value before it reaches the client. */
-	refreshToken?: string;
+	/**
+	 * Required: redeeming the code rotates it (`kind: "code"`), which is what makes a stateless
+	 * code single-use. Wrapped in a sealed, client-bound value before it reaches the client.
+	 */
+	refreshToken: string;
 }
 
 export interface IssueTokensArgs<TGrant, TUser extends AuthletUser> {
 	user: TUser;
 	client: AuthletClient;
 
-	/** The app data passed to `approve`, such as the capabilities the user picked on the consent screen. */
+	/** The app data passed to `decide`, such as the capabilities the user picked on the consent screen. */
 	grant: TGrant;
 
 	/** The protected resource (RFC 8707) the tokens are for. */
@@ -45,24 +48,28 @@ export interface RefreshTokensArgs {
 	client: Pick<AuthletClient, "id">;
 
 	/**
-	 * Seconds a used refresh token stays valid. `0` when redeeming an authorization code, so the
-	 * code works once: a second redemption counts as reuse and must be refused (and should revoke
-	 * the token family). `undefined` on a refresh grant, where the app applies its own leeway.
+	 * `"code"` when redeeming an authorization code: the token must never have been used, so the
+	 * code works once, and a second redemption must be refused (and should revoke the token family).
+	 * `"refresh"` on a refresh grant, where the app may allow its own reuse leeway.
 	 */
-	reuseInterval?: number;
+	kind: "code" | "refresh";
 }
 
 /** Token storage and minting, owned by the app. */
 export interface TokenHooks<TGrant, TUser extends AuthletUser> {
-	/** Called when the user allows a client. The result is sealed into the authorization code. */
-	issue: (args: IssueTokensArgs<TGrant, TUser>) => Promise<IssuedTokens>;
+	/**
+	 * Called when the user allows a client. The result is sealed into the authorization code.
+	 * `null` refuses the user (e.g. lost access since the consent page was shown), who is sent
+	 * to `consentPage?error=forbidden`.
+	 */
+	issue: (args: IssueTokensArgs<TGrant, TUser>) => Promise<IssuedTokens | null>;
 
-	/** Rotates a refresh token. `null` refuses it. Without this hook, no refresh tokens are honoured. */
-	refresh?: (args: RefreshTokensArgs) => Promise<IssuedTokens | null>;
+	/** Rotates a refresh token, invalidating the old one and its access token. `null` refuses it. */
+	refresh: (args: RefreshTokensArgs) => Promise<IssuedTokens | null>;
 }
 
 /** Why the authorization request can't be shown to the user. Never sent to the client's redirect URI. */
-export type AuthorizeError = "invalid_link" | "expired";
+export type AuthorizeError = "invalid_link" | "expired" | "forbidden";
 
 export interface AuthletOptions<
 	TGrant = unknown,
@@ -102,13 +109,13 @@ export interface Consent<TUser extends AuthletUser = AuthletUser> {
 	resource: string;
 }
 
-export interface DecideArgs<TGrant> {
-	/** The sealed consent the consent page was opened with. */
-	consent: string;
-
-	/** What the user allowed, passed to `tokens.issue`. `null` denies the client. */
-	grant: TGrant | null;
-}
+/**
+ * The user's answer on the consent page. `consent` is the sealed consent the page was opened
+ * with; `grant` is what the user allowed, passed to `tokens.issue`.
+ */
+export type DecideArgs<TGrant> =
+	| { consent: string; allow: true; grant: TGrant }
+	| { consent: string; allow: false };
 
 export interface Authlet<
 	TGrant = unknown,
@@ -132,8 +139,8 @@ export interface Authlet<
 	) => Promise<Consent<TUser> | null>;
 
 	/**
-	 * Answers the consent form, from its POST handler. With a grant, issues tokens and redirects
-	 * to the client with a code; with `null`, redirects with `access_denied`. It refuses requests
+	 * Answers the consent form, from its POST handler. `allow: true` issues tokens and redirects
+	 * to the client with a code; `allow: false` redirects with `access_denied`. It refuses requests
 	 * that aren't a top-level same-origin form submission (`Sec-Fetch-Dest`, `Sec-Fetch-Site`),
 	 * carry an `Authorization` header, or come from a different user than the consent was shown to.
 	 */

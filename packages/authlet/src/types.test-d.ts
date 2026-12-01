@@ -17,10 +17,10 @@ declare const sessionUser: (req: Request) => Promise<McpUser | null>;
 declare const mint: (
 	user: McpUser,
 	grant: Capabilities,
-) => Promise<IssuedTokens>;
+) => Promise<IssuedTokens | null>;
 declare const rotate: (
 	refreshToken: string,
-	reuseInterval?: number,
+	singleUse: boolean,
 ) => Promise<IssuedTokens | null>;
 declare const parseCapabilities: (form: FormData) => Capabilities;
 
@@ -33,8 +33,8 @@ const authlet = createAuthlet<Capabilities, McpUser>({
 	secret: "a-secret-of-at-least-32-characters",
 	tokens: {
 		issue: async ({ user, grant }) => await mint(user, grant),
-		refresh: async ({ refreshToken, reuseInterval }) =>
-			await rotate(refreshToken, reuseInterval),
+		refresh: async ({ refreshToken, kind }) =>
+			await rotate(refreshToken, kind === "code"),
 	},
 });
 
@@ -53,16 +53,25 @@ const consentPost = async (req: Request): Promise<Response> => {
 		return new Response(null, { status: 400 });
 	}
 
-	const grant =
-		form.get("decision") === "allow" ? parseCapabilities(form) : null;
-
-	return await authlet.decide(req, { consent, grant });
+	return await authlet.decide(
+		req,
+		form.get("decision") === "allow"
+			? { consent, allow: true, grant: parseCapabilities(form) }
+			: { consent, allow: false },
+	);
 };
 
 void authlet.decide(new Request("https://cms.example.com"), {
 	consent: "",
+	allow: true,
 	// @ts-expect-error The grant must be the app's grant type.
 	grant: ["read"],
+});
+
+// @ts-expect-error Allowing requires a grant.
+void authlet.decide(new Request("https://cms.example.com"), {
+	consent: "",
+	allow: true,
 });
 
 // The default user type still works for apps that only have an `id`.
@@ -75,6 +84,7 @@ createAuthlet<Capabilities>({
 	tokens: {
 		// @ts-expect-error Without an explicit TUser, `issue` only sees `id`.
 		issue: async ({ user }) => await mint(user, {}),
+		refresh: async ({ refreshToken }) => await rotate(refreshToken, false),
 	},
 }) satisfies Authlet<Capabilities>;
 
