@@ -9,8 +9,11 @@ A small, runtime-agnostic OAuth 2.1 authorization server for MCP endpoints, buil
 ## Design
 
 - **Stateless.** Client IDs (from dynamic registration), consent forms, authorization codes and
-  refresh token wrappers are sealed (AES-256-GCM, type-bound, with expiry) and handed to the client.
-  authlet stores nothing; the app's `tokens` hooks own all persistence.
+  refresh token wrappers are sealed as encrypted JWTs (jose, `dir` + `A256GCM`) bound to their type
+  and issuer, with expiry, and handed to the client. authlet stores nothing; the app's `tokens`
+  hooks own all persistence. [`src/seal.ts`](src/seal.ts) lists every sealed value.
+- **Works under a base path.** Every URL derives from the issuer, which defaults to
+  `${resource}/oauth`. Discovery works without routes at the site root (see below).
 - **The app owns the user.** `getUser` reads the browser session and returns the app's own user
   type (`TUser`), which `tokens.issue` and the consent page receive back fully typed. authlet only
   compares `id`, so it must be unique across the app (prefix it for several user collections).
@@ -92,9 +95,31 @@ The full types are in [`src/types.ts`](src/types.ts).
 
 - `src/types.ts`: the public types, including the `CreateAuthlet` signature.
 - `src/types.test-d.ts`: mcpx's usage, type-checked against them.
-- `src/seal.ts`: the AES-256-GCM sealer (WebCrypto, HKDF-derived key, type as associated data).
+- `src/seal.ts`: the sealer, typed per sealed value (jose JWE, HKDF-derived key, `typ` and `iss`
+  checked on unseal, fixed lifetimes: consent 20 min, code 60 s).
+- `src/urls.ts`: issuer and resource canonicalisation, endpoint URLs, and matching a request to
+  an endpoint, including every discovery location.
 - `src/redirect-uri.ts`: redirect URI validation (https; http only to loopback; app schemes;
   no browser-handled schemes such as `javascript:`, `data:`, `blob:`, `file:`; no fragments).
+
+## Base URLs
+
+With `resource: "https://cms.example.com/api/mcp"` the issuer is
+`https://cms.example.com/api/mcp/oauth`, and `handle` answers:
+
+| Path                                                    | Serves                                        | Root route needed |
+| ------------------------------------------------------- | --------------------------------------------- | ----------------- |
+| `/api/mcp/oauth/authorize`, `/token`, `/register`       | the endpoints                                 | no                |
+| `/api/mcp/oauth/.well-known/openid-configuration`       | AS metadata (OpenID discovery, path appended) | no                |
+| `/api/mcp/oauth/.well-known/oauth-protected-resource`   | resource metadata, linked from `challenge`    | no                |
+| `/.well-known/oauth-authorization-server/api/mcp/oauth` | AS metadata (RFC 8414)                        | yes, optional     |
+| `/.well-known/openid-configuration/api/mcp/oauth`       | AS metadata (OpenID, path inserted)           | yes, optional     |
+| `/.well-known/oauth-protected-resource/api/mcp`         | resource metadata (RFC 9728 default)          | yes, optional     |
+
+MCP clients try every AS metadata location and follow `resource_metadata` from the 401, so the
+first three rows are enough. Hosts that can serve root paths forward those requests to `handle`
+as well. The issuer in the metadata always equals the configured one exactly (canonical form, no
+trailing slash), which clients check.
 
 ## Planned
 
@@ -109,4 +134,5 @@ The full types are in [`src/types.ts`](src/types.ts).
 - Invalid client or redirect URI never redirects to the client; it goes to
   `consentPage?error=invalid_link`.
 - `authlet/node`: a `node:http` / Express bridge.
-- A private example app that runs the flow against MCP Inspector.
+- A private example app that runs the flow against MCP Inspector, and end-to-end tests that drive
+  it with `oauth4webapi` as a spec-compliant client.

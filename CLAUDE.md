@@ -17,12 +17,16 @@ yarn turbo test-unit --filter=authlet
 ## Package rules
 
 - Runtime-agnostic: only Web platform APIs (`Request`, `Response`, `URL`, `crypto.subtle`,
-  `TextEncoder`, `btoa`). No `node:*` imports in `src/`, no runtime dependencies.
+  `TextEncoder`). No `node:*` imports in `src/`. The only runtime dependency is `jose`; prefer
+  the panva packages (`jose`, `oauth4webapi` for tests) over hand-written JOSE or OAuth code.
 - ESM only, `nodenext` resolution: relative imports carry explicit `.js` extensions.
 - New entry points are subpath exports in `package.json` (`authlet/node`, ...), not new packages,
   until they need a dependency.
 - Everything the server hands to a client (client IDs, consent, codes, refresh wrappers) is
-  sealed with `src/seal.ts`. Nothing is stored by authlet itself.
+  sealed with `src/seal.ts`, whose `SealedValues` lists them all. Nothing is stored by authlet
+  itself.
+- Every URL comes from `src/urls.ts` (`deriveUrls`, `matchEndpoint`), never built by hand, so the
+  issuer stays canonical and base paths keep working.
 
 ## Testing
 

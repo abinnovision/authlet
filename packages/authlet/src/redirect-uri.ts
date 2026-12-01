@@ -28,3 +28,5 @@ export const isValidRedirectUri = (uri: unknown): uri is string => {
 		? LOOPBACK_HOSTS.has(hostname)
 		: !BLOCKED_PROTOCOLS.has(protocol);
 };
+
+export { LOOPBACK_HOSTS };

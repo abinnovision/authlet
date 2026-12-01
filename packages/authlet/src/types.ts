@@ -75,10 +75,18 @@ export interface AuthletOptions<
 	TGrant = unknown,
 	TUser extends AuthletUser = AuthletUser,
 > {
-	/** The protected resource, the MCP endpoint URL. */
+	/**
+	 * The protected resource, the MCP endpoint URL. Absolute https (http only to loopback), no
+	 * query or fragment; a trailing slash is dropped. A function must not derive it from an
+	 * untrusted `Host` header.
+	 */
 	resource: Resolvable<string>;
 
-	/** The authorization server URL. Endpoints and metadata are served below it. Default `${resource}/oauth`. */
+	/**
+	 * The authorization server URL, under the same rules. Every endpoint and metadata document is
+	 * served below it, so a base path such as `/api/mcp/oauth` needs no route at the site root.
+	 * Default `${resource}/oauth`.
+	 */
 	issuer?: Resolvable<string>;
 
 	/**
@@ -87,12 +95,16 @@ export interface AuthletOptions<
 	 */
 	getUser: (req: Request) => Promise<TUser | null>;
 
-	/** Where to send a signed-out user. `returnTo` is the authorization URL to come back to. */
+	/**
+	 * Where to send a signed-out user. `returnTo` is the absolute authorization URL to come back
+	 * to. A relative result is resolved against the request URL.
+	 */
 	loginUrl: (returnTo: string, req: Request) => string;
 
 	/**
 	 * The app's consent page. authlet sends the browser there with `?consent=<sealed>`, which the
 	 * page reads with `readConsent` and submits to `decide`, or with `?error=<AuthorizeError>`.
+	 * A relative URL is resolved against the request URL.
 	 */
 	consentPage: Resolvable<string>;
 
@@ -129,7 +141,10 @@ export interface Authlet<
 	 */
 	handle: (req: Request) => Promise<Response | null>;
 
-	/** The 401 for an MCP request without a valid token, pointing clients to the resource metadata. */
+	/**
+	 * The 401 for an MCP request without a valid token. Its `resource_metadata` points below the
+	 * issuer, which MCP clients must follow, so discovery works under a base path.
+	 */
 	challenge: (req: Request) => Response;
 
 	/** The pending authorization behind a sealed consent, or `null` if it's invalid, expired or for another user. */
