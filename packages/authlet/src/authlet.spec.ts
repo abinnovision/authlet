@@ -1,0 +1,649 @@
+import { describe, expect, it } from "vitest";
+
+import { createAuthlet } from "./authlet.js";
+
+import type { Authlet, TokenHooks } from "./types.js";
+
+const RESOURCE = "https://cms.example.com/api/mcp";
+const ISSUER = `${RESOURCE}/oauth`;
+const REDIRECT_URI = "http://127.0.0.1:3000/callback";
+const SECRET = "a-test-secret-that-is-long-enough!";
+
+// RFC 7636 appendix B.
+const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+type Grant = Record<string, string[]>;
+
+interface User {
+	id: string;
+	collection: string;
+}
+
+/** An app token store that refuses a refresh token once used, as authlet requires. */
+const createStore = (refuse = false) => {
+	const tokens = new Map<
+		string,
+		{ userId: string; grant: Grant; used: boolean }
+	>();
+	const mint = (userId: string, grant: Grant): string => {
+		const refreshToken = `rt-${String(tokens.size + 1)}`;
+
+		tokens.set(refreshToken, { userId, grant, used: false });
+
+		return refreshToken;
+	};
+
+	const hooks: TokenHooks<Grant, User> = {
+		issue: ({ user, grant }) =>
+			Promise.resolve(refuse ? null : { refreshToken: mint(user.id, grant) }),
+		refresh: ({ refreshToken }) => {
+			const entry = tokens.get(refreshToken);
+
+			if (!entry || entry.used) {
+				return Promise.resolve(null);
+			}
+
+			entry.used = true;
+
+			return Promise.resolve({
+				accessToken: `access-for-${refreshToken}`,
+				expiresIn: 3600,
+				refreshToken: mint(entry.userId, entry.grant),
+			});
+		},
+	};
+
+	return { tokens, hooks };
+};
+
+const setup = ({ refuse = false } = {}) => {
+	const store = createStore(refuse);
+	const authlet = createAuthlet<Grant, User>({
+		resource: RESOURCE,
+		getUser: (req) =>
+			Promise.resolve(
+				req.headers.get("Cookie") === "session=alice"
+					? { id: "users:alice", collection: "users" }
+					: req.headers.get("Cookie") === "session=bob"
+						? { id: "users:bob", collection: "users" }
+						: null,
+			),
+		loginUrl: (returnTo) => `/login?redirect=${encodeURIComponent(returnTo)}`,
+		consentPage: "/consent",
+		secret: SECRET,
+		tokens: store.hooks,
+	});
+
+	return { authlet, store };
+};
+
+const handle = async (authlet: Authlet<Grant, User>, req: Request) => {
+	const res = await authlet.handle(req);
+
+	if (!res) {
+		throw new Error(`Not handled: ${req.url}`);
+	}
+
+	return res;
+};
+
+const location = (res: Response) =>
+	new URL(res.headers.get("Location") ?? "", "https://cms.example.com");
+
+const register = async (
+	authlet: Authlet<Grant, User>,
+	body: unknown = {
+		client_name: "Inspector",
+		redirect_uris: [REDIRECT_URI],
+	},
+) =>
+	await handle(
+		authlet,
+		new Request(`${ISSUER}/register`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+	);
+
+const authorizeUrl = (
+	clientId: string,
+	overrides: Record<string, string> = {},
+) =>
+	`${ISSUER}/authorize?${new URLSearchParams({
+		client_id: clientId,
+		redirect_uri: REDIRECT_URI,
+		response_type: "code",
+		code_challenge: CHALLENGE,
+		code_challenge_method: "S256",
+		state: "xyz",
+		resource: RESOURCE,
+		...overrides,
+	}).toString()}`;
+
+const asUser = (url: string, user: string, init: RequestInit = {}) =>
+	new Request(url, {
+		...init,
+		headers: {
+			Cookie: `session=${user}`,
+			Origin: "https://cms.example.com",
+			"Sec-Fetch-Dest": "document",
+			"Sec-Fetch-Site": "same-origin",
+		},
+	});
+
+const tokenRequest = (
+	authlet: Authlet<Grant, User>,
+	params: Record<string, string>,
+) =>
+	handle(
+		authlet,
+		new Request(`${ISSUER}/token`, {
+			method: "POST",
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams(params),
+		}),
+	);
+
+/** Runs registration, authorization and consent, returning the client ID and the code. */
+const authorizeCode = async (authlet: Authlet<Grant, User>) => {
+	const { client_id: clientId } = (await (await register(authlet)).json()) as {
+		client_id: string;
+	};
+	const consent =
+		location(
+			await handle(authlet, asUser(authorizeUrl(clientId), "alice")),
+		).searchParams.get("consent") ?? "";
+	const decided = await authlet.decide(
+		asUser("https://cms.example.com/consent", "alice", { method: "POST" }),
+		{
+			consent,
+			allow: true,
+			grant: { posts: ["read"] },
+		},
+	);
+
+	return {
+		clientId,
+		consent,
+		code: location(decided).searchParams.get("code") ?? "",
+		decided,
+	};
+};
+
+describe("createAuthlet", () => {
+	describe("the full flow", () => {
+		it("registers, authorizes, issues and rotates tokens", async () => {
+			const { authlet, store } = setup();
+			const registered = await register(authlet);
+
+			expect(registered.status).toBe(201);
+
+			const client = (await registered.json()) as Record<string, unknown>;
+
+			expect(client).toMatchObject({
+				client_name: "Inspector",
+				redirect_uris: [REDIRECT_URI],
+				token_endpoint_auth_method: "none",
+			});
+
+			const clientId = client["client_id"] as string;
+
+			// Signed out: to the login page, returning to the same authorization request.
+			const signedOut = await handle(
+				authlet,
+				new Request(authorizeUrl(clientId)),
+			);
+			const login = location(signedOut);
+
+			expect(signedOut.status).toBe(302);
+			expect(login.pathname).toBe("/login");
+			expect(login.searchParams.get("redirect")).toBe(
+				new URL(authorizeUrl(clientId)).pathname +
+					new URL(authorizeUrl(clientId)).search,
+			);
+
+			// Signed in: to the consent page, relative, with a sealed consent.
+			const toConsent = await handle(
+				authlet,
+				asUser(authorizeUrl(clientId), "alice"),
+			);
+
+			expect(toConsent.headers.get("Location")).toMatch(/^\/consent\?consent=/);
+
+			const consent = location(toConsent).searchParams.get("consent") ?? "";
+
+			await expect(
+				authlet.readConsent(
+					asUser("https://cms.example.com/consent", "alice"),
+					consent,
+				),
+			).resolves.toEqual({
+				client: { id: clientId, name: "Inspector", redirectUri: REDIRECT_URI },
+				user: { id: "users:alice", collection: "users" },
+				resource: RESOURCE,
+			});
+
+			const decided = await authlet.decide(
+				asUser("https://cms.example.com/consent", "alice", { method: "POST" }),
+				{ consent, allow: true, grant: { posts: ["read"] } },
+			);
+			const callback = location(decided);
+
+			expect(decided.status).toBe(303);
+			expect(callback.origin + callback.pathname).toBe(REDIRECT_URI);
+			expect(callback.searchParams.get("state")).toBe("xyz");
+			expect(callback.searchParams.get("iss")).toBe(ISSUER);
+			expect(store.tokens.get("rt-1")?.grant).toEqual({ posts: ["read"] });
+
+			const code = callback.searchParams.get("code") ?? "";
+			const exchanged = await tokenRequest(authlet, {
+				grant_type: "authorization_code",
+				client_id: clientId,
+				code,
+				code_verifier: VERIFIER,
+				redirect_uri: REDIRECT_URI,
+				resource: RESOURCE,
+			});
+			const tokens = (await exchanged.json()) as Record<string, unknown>;
+
+			expect(exchanged.status).toBe(200);
+			expect(exchanged.headers.get("Cache-Control")).toBe("no-store");
+			expect(tokens).toMatchObject({
+				access_token: "access-for-rt-1",
+				token_type: "Bearer",
+				expires_in: 3600,
+			});
+			expect(tokens["refresh_token"]).not.toBe("rt-2");
+
+			// The same code again: refused, since its refresh token was rotated.
+			const replayed = await tokenRequest(authlet, {
+				grant_type: "authorization_code",
+				client_id: clientId,
+				code,
+				code_verifier: VERIFIER,
+			});
+
+			expect(replayed.status).toBe(400);
+			await expect(replayed.json()).resolves.toEqual({
+				error: "invalid_grant",
+			});
+
+			const refreshed = await tokenRequest(authlet, {
+				grant_type: "refresh_token",
+				client_id: clientId,
+				refresh_token: tokens["refresh_token"] as string,
+			});
+
+			await expect(refreshed.json()).resolves.toMatchObject({
+				access_token: "access-for-rt-2",
+			});
+
+			const reused = await tokenRequest(authlet, {
+				grant_type: "refresh_token",
+				client_id: clientId,
+				refresh_token: tokens["refresh_token"] as string,
+			});
+
+			await expect(reused.json()).resolves.toEqual({ error: "invalid_grant" });
+		});
+	});
+
+	describe("discovery", () => {
+		it.each([
+			`${ISSUER}/.well-known/openid-configuration`,
+			"https://cms.example.com/.well-known/oauth-authorization-server/api/mcp/oauth",
+			"https://cms.example.com/.well-known/openid-configuration/api/mcp/oauth",
+		])("serves the authorization server metadata at %s", async (url) => {
+			const { authlet } = setup();
+			const res = await handle(authlet, new Request(url));
+
+			expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+			await expect(res.json()).resolves.toMatchObject({
+				issuer: ISSUER,
+				authorization_endpoint: `${ISSUER}/authorize`,
+				token_endpoint: `${ISSUER}/token`,
+				registration_endpoint: `${ISSUER}/register`,
+				jwks_uri: `${ISSUER}/jwks`,
+				code_challenge_methods_supported: ["S256"],
+				token_endpoint_auth_methods_supported: ["none"],
+			});
+		});
+
+		it.each([
+			`${ISSUER}/.well-known/oauth-protected-resource`,
+			"https://cms.example.com/.well-known/oauth-protected-resource/api/mcp",
+		])("serves the protected resource metadata at %s", async (url) => {
+			const { authlet } = setup();
+
+			await expect(
+				(await handle(authlet, new Request(url))).json(),
+			).resolves.toEqual({
+				resource: RESOURCE,
+				authorization_servers: [ISSUER],
+				bearer_methods_supported: ["header"],
+			});
+		});
+
+		it("serves an empty key set", async () => {
+			const { authlet } = setup();
+
+			await expect(
+				(await handle(authlet, new Request(`${ISSUER}/jwks`))).json(),
+			).resolves.toEqual({ keys: [] });
+		});
+
+		it("answers CORS preflights and refuses other methods", async () => {
+			const { authlet } = setup();
+			const preflight = await handle(
+				authlet,
+				new Request(`${ISSUER}/token`, { method: "OPTIONS" }),
+			);
+			const wrongMethod = await handle(authlet, new Request(`${ISSUER}/token`));
+
+			expect(preflight.status).toBe(204);
+			expect(preflight.headers.get("Access-Control-Allow-Methods")).toBe(
+				"POST, OPTIONS",
+			);
+			expect(wrongMethod.status).toBe(405);
+		});
+
+		it("leaves other requests to the app", async () => {
+			const { authlet } = setup();
+
+			await expect(authlet.handle(new Request(RESOURCE))).resolves.toBeNull();
+		});
+	});
+
+	describe("challenge", () => {
+		it("points to the resource metadata below the issuer", () => {
+			const { authlet } = setup();
+			const res = authlet.challenge(new Request(RESOURCE));
+
+			expect(res.status).toBe(401);
+			expect(res.headers.get("WWW-Authenticate")).toBe(
+				`Bearer resource_metadata="${ISSUER}/.well-known/oauth-protected-resource"`,
+			);
+		});
+
+		it("reports a rejected token", () => {
+			const { authlet } = setup();
+			const res = authlet.challenge(
+				new Request(RESOURCE, { headers: { Authorization: "Bearer expired" } }),
+			);
+
+			expect(res.headers.get("WWW-Authenticate")).toMatch(
+				/^Bearer error="invalid_token", /,
+			);
+		});
+	});
+
+	describe("register", () => {
+		it.each([
+			[{ redirect_uris: ["javascript:alert(1)"] }, "invalid_redirect_uri"],
+			[{ redirect_uris: [] }, "invalid_redirect_uri"],
+			[{ client_name: "x" }, "invalid_redirect_uri"],
+			["not an object", "invalid_client_metadata"],
+		])("refuses %o", async (body, error) => {
+			const { authlet } = setup();
+			const res = await register(authlet, body);
+
+			expect(res.status).toBe(400);
+			await expect(res.json()).resolves.toEqual({ error });
+		});
+
+		it("refuses a body that isn't JSON", async () => {
+			const { authlet } = setup();
+			const res = await handle(
+				authlet,
+				new Request(`${ISSUER}/register`, { method: "POST", body: "{" }),
+			);
+
+			await expect(res.json()).resolves.toEqual({
+				error: "invalid_client_metadata",
+			});
+		});
+
+		it("names an unnamed client", async () => {
+			const { authlet } = setup();
+			const res = await register(authlet, { redirect_uris: [REDIRECT_URI] });
+
+			await expect(res.json()).resolves.toMatchObject({
+				client_name: "An MCP client",
+			});
+		});
+	});
+
+	describe("authorize", () => {
+		it.each([
+			["an unknown client", { client_id: "unknown" }],
+			[
+				"an unregistered redirect URI",
+				{ redirect_uri: "https://evil.example.com/cb" },
+			],
+			["a missing code challenge", { code_challenge: "" }],
+			["the plain challenge method", { code_challenge_method: "plain" }],
+			["another response type", { response_type: "token" }],
+			["another resource", { resource: "https://other.example.com/mcp" }],
+		])("never redirects to the client for %s", async (_, overrides) => {
+			const { authlet } = setup();
+			const { client_id: clientId } = (await (
+				await register(authlet)
+			).json()) as {
+				client_id: string;
+			};
+			const res = await handle(
+				authlet,
+				asUser(authorizeUrl(clientId, overrides), "alice"),
+			);
+
+			expect(res.headers.get("Location")).toBe("/consent?error=invalid_link");
+		});
+
+		it("fills in what a minimal request leaves out", async () => {
+			const { authlet } = setup();
+			const { client_id: clientId } = (await (
+				await register(authlet)
+			).json()) as {
+				client_id: string;
+			};
+			const minimal = new URL(authorizeUrl(clientId));
+
+			for (const name of ["redirect_uri", "resource", "state"]) {
+				minimal.searchParams.delete(name);
+			}
+
+			const consent =
+				location(
+					await handle(authlet, asUser(minimal.href, "alice")),
+				).searchParams.get("consent") ?? "";
+			const decided = await authlet.decide(
+				asUser("https://cms.example.com/consent", "alice", { method: "POST" }),
+				{ consent, allow: false },
+			);
+			const callback = location(decided);
+
+			expect(callback.origin + callback.pathname).toBe(REDIRECT_URI);
+			expect(callback.searchParams.has("state")).toBe(false);
+		});
+
+		it("accepts a loopback redirect URI on another port", async () => {
+			const { authlet } = setup();
+			const { client_id: clientId } = (await (
+				await register(authlet)
+			).json()) as {
+				client_id: string;
+			};
+			const res = await handle(
+				authlet,
+				asUser(
+					authorizeUrl(clientId, {
+						redirect_uri: "http://127.0.0.1:51234/callback",
+					}),
+					"alice",
+				),
+			);
+
+			expect(res.headers.get("Location")).toMatch(/^\/consent\?consent=/);
+		});
+
+		it("treats a request with an Authorization header as signed out", async () => {
+			const { authlet } = setup();
+			const { client_id: clientId } = (await (
+				await register(authlet)
+			).json()) as {
+				client_id: string;
+			};
+			const res = await handle(
+				authlet,
+				new Request(authorizeUrl(clientId), {
+					headers: { Cookie: "session=alice", Authorization: "Bearer token" },
+				}),
+			);
+
+			expect(location(res).pathname).toBe("/login");
+		});
+	});
+
+	describe("decide", () => {
+		it("refuses a cross-site submission", async () => {
+			const { authlet } = setup();
+			const { consent } = await authorizeCode(authlet);
+			const res = await authlet.decide(
+				new Request("https://cms.example.com/consent", {
+					method: "POST",
+					headers: { Cookie: "session=alice", "Sec-Fetch-Site": "cross-site" },
+				}),
+				{ consent, allow: false },
+			);
+
+			expect(res.status).toBe(403);
+		});
+
+		it("refuses a consent shown to another user", async () => {
+			const { authlet } = setup();
+			const { consent } = await authorizeCode(authlet);
+			const res = await authlet.decide(
+				asUser("https://cms.example.com/consent", "bob", { method: "POST" }),
+				{ consent, allow: false },
+			);
+
+			expect(res.headers.get("Location")).toBe("/consent?error=expired");
+			await expect(
+				authlet.readConsent(
+					asUser("https://cms.example.com/consent", "bob"),
+					consent,
+				),
+			).resolves.toBeNull();
+		});
+
+		it("tells the client when the user denies", async () => {
+			const { authlet } = setup();
+			const { consent } = await authorizeCode(authlet);
+			const res = await authlet.decide(
+				asUser("https://cms.example.com/consent", "alice", { method: "POST" }),
+				{ consent, allow: false },
+			);
+			const callback = location(res);
+
+			expect(callback.searchParams.get("error")).toBe("access_denied");
+			expect(callback.searchParams.get("state")).toBe("xyz");
+		});
+
+		it("sends a user the app refuses to the forbidden page", async () => {
+			const { authlet } = setup({ refuse: true });
+			const { decided } = await authorizeCode(authlet);
+
+			expect(decided.headers.get("Location")).toBe("/consent?error=forbidden");
+		});
+	});
+
+	describe("token", () => {
+		it.each([
+			[
+				{
+					code_verifier: "wrong-verifier-that-is-long-enough-to-be-valid-pkce",
+				},
+				"invalid_grant",
+			],
+			[{ client_id: "another-client" }, "invalid_grant"],
+			[{ redirect_uri: "http://127.0.0.1:9999/other" }, "invalid_grant"],
+			[{ resource: "https://other.example.com/mcp" }, "invalid_grant"],
+			[{ code_verifier: "" }, "invalid_request"],
+			[{ grant_type: "client_credentials" }, "unsupported_grant_type"],
+			[{ grant_type: "" }, "invalid_request"],
+		])("refuses a code exchange with %o", async (overrides, error) => {
+			const { authlet } = setup();
+			const { clientId, code } = await authorizeCode(authlet);
+			const res = await tokenRequest(authlet, {
+				grant_type: "authorization_code",
+				client_id: clientId,
+				code,
+				code_verifier: VERIFIER,
+				...overrides,
+			});
+
+			await expect(res.json()).resolves.toEqual({ error });
+		});
+
+		it("refuses a refresh token presented by another client", async () => {
+			const { authlet } = setup();
+			const { clientId, code } = await authorizeCode(authlet);
+			const tokens = (await (
+				await tokenRequest(authlet, {
+					grant_type: "authorization_code",
+					client_id: clientId,
+					code,
+					code_verifier: VERIFIER,
+				})
+			).json()) as { refresh_token: string };
+			const res = await tokenRequest(authlet, {
+				grant_type: "refresh_token",
+				client_id: "another-client",
+				refresh_token: tokens.refresh_token,
+			});
+
+			await expect(res.json()).resolves.toEqual({ error: "invalid_grant" });
+		});
+	});
+
+	describe("setup", () => {
+		it("refuses a non-canonical resource at setup", () => {
+			expect(() =>
+				createAuthlet({
+					...setupOptions(),
+					resource: "https://cms.example.com/api/mcp/",
+				}),
+			).toThrow(/did you mean "https:\/\/cms\.example\.com\/api\/mcp"/);
+		});
+
+		it("resolves the resource and issuer per request", async () => {
+			const authlet = createAuthlet({
+				...setupOptions(),
+				resource: (req) => `https://${new URL(req.url).hostname}/mcp`,
+				issuer: (req) => `https://${new URL(req.url).hostname}/auth`,
+			});
+			const res = await authlet.handle(
+				new Request(
+					"https://tenant.example.com/auth/.well-known/openid-configuration",
+				),
+			);
+
+			await expect(res?.json()).resolves.toMatchObject({
+				issuer: "https://tenant.example.com/auth",
+			});
+		});
+	});
+});
+
+function setupOptions() {
+	return {
+		resource: RESOURCE,
+		getUser: () => Promise.resolve(null),
+		loginUrl: (returnTo: string) => returnTo,
+		consentPage: "/consent",
+		secret: SECRET,
+		tokens: createStore().hooks,
+	};
+}

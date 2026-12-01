@@ -3,13 +3,9 @@
  * matrix as the grant, picked on the consent page, and a Payload user from one of several
  * auth collections. Compiled by `typecheck`, never executed.
  */
-import type {
-	Authlet,
-	Consent,
-	CreateAuthlet,
-	IssuedGrant,
-	IssuedTokens,
-} from "./types.js";
+import { createAuthlet } from "./authlet.js";
+
+import type { Authlet, Consent, IssuedGrant, IssuedTokens } from "./types.js";
 
 type Capabilities = Record<string, ("read" | "write")[]>;
 
@@ -18,7 +14,6 @@ interface McpUser {
 	collection: string;
 }
 
-declare const createAuthlet: CreateAuthlet;
 declare const sessionUser: (req: Request) => Promise<McpUser | null>;
 declare const mint: (
 	user: McpUser,
