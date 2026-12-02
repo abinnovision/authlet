@@ -1,8 +1,7 @@
 # authlet - Development Guide
 
 Yarn 4 monorepo with Turbo. `packages/authlet` (`authlet`) is the published package;
-`packages/tsconfig` (`@internal/tsconfig`) holds the shared TypeScript configuration. The
-repository layout decision is in `README.md`.
+`packages/tsconfig` (`@internal/tsconfig`) holds the shared TypeScript configuration.
 
 ## Commands
 
