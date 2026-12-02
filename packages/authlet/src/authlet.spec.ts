@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createAuthlet } from "./authlet.js";
 
@@ -378,6 +378,75 @@ describe("createAuthlet", () => {
 			);
 
 			expect(res.headers.get("WWW-Authenticate")).toMatch(
+				/^Bearer error="invalid_token", /,
+			);
+		});
+
+		it("does not report an error for another scheme", () => {
+			const { authlet } = setup();
+			const res = authlet.challenge(
+				new Request(RESOURCE, { headers: { Authorization: "Basic x" } }),
+			);
+
+			expect(res.headers.get("WWW-Authenticate")).not.toContain("error=");
+		});
+	});
+
+	describe("authenticate", () => {
+		const request = (authorization?: string) =>
+			new Request(RESOURCE, {
+				headers: authorization ? { Authorization: authorization } : {},
+			});
+
+		it.each(["Bearer t", "bearer t"])(
+			"returns verify's result for %s",
+			async (header) => {
+				const { authlet } = setup();
+
+				await expect(
+					authlet.authenticate(request(header), (t) =>
+						Promise.resolve(t === "t" ? { id: "u" } : null),
+					),
+				).resolves.toEqual({ id: "u" });
+			},
+		);
+
+		it.each([[undefined], ["Basic x"]])(
+			"answers %s with a challenge without error",
+			async (header) => {
+				const { authlet } = setup();
+				const verify = vi.fn();
+				const res = await authlet.authenticate(request(header), verify);
+
+				expect((res as Response).status).toBe(401);
+				expect((res as Response).headers.get("WWW-Authenticate")).not.toContain(
+					"error=",
+				);
+				expect(verify).not.toHaveBeenCalled();
+			},
+		);
+
+		it.each(["Bearer", "Bearer ", "Bearer a b", "Bearer a;b"])(
+			"rejects %j without calling verify",
+			async (header) => {
+				const { authlet } = setup();
+				const verify = vi.fn();
+				const res = await authlet.authenticate(request(header), verify);
+
+				expect((res as Response).headers.get("WWW-Authenticate")).toMatch(
+					/^Bearer error="invalid_token", /,
+				);
+				expect(verify).not.toHaveBeenCalled();
+			},
+		);
+
+		it("rejects a token verify refuses", async () => {
+			const { authlet } = setup();
+			const res = await authlet.authenticate(request("Bearer t"), () =>
+				Promise.resolve(null),
+			);
+
+			expect((res as Response).headers.get("WWW-Authenticate")).toMatch(
 				/^Bearer error="invalid_token", /,
 			);
 		});

@@ -29,6 +29,9 @@ interface Route<TAuthorization, TUser extends AuthletUser> {
 	run: (ctx: Context<TAuthorization, TUser>) => Promise<Response> | Response;
 }
 
+// RFC 6750 section 2.1 b64token.
+const BEARER = /^Bearer +([\w.~+/-]+=*)$/i;
+
 const createAuthlet: CreateAuthlet = <
 	TAuthorization,
 	TUser extends AuthletUser,
@@ -77,6 +80,21 @@ const createAuthlet: CreateAuthlet = <
 		},
 	};
 
+	const challenge = (req: Request): Response => {
+		const { urls } = contextFor(req);
+		const params = [`resource_metadata="${urls.resourceMetadata}"`];
+
+		// RFC 6750 section 3.1: a request that sent a bearer token learns it was rejected.
+		if (/^bearer\b/i.test(req.headers.get("Authorization") ?? "")) {
+			params.unshift('error="invalid_token"');
+		}
+
+		return new Response(null, {
+			status: 401,
+			headers: { "WWW-Authenticate": `Bearer ${params.join(", ")}` },
+		});
+	};
+
 	return {
 		handle: async (req) => {
 			const ctx = contextFor(req);
@@ -99,19 +117,13 @@ const createAuthlet: CreateAuthlet = <
 			return await route.run(ctx);
 		},
 
-		challenge: (req) => {
-			const { urls } = contextFor(req);
-			const params = [`resource_metadata="${urls.resourceMetadata}"`];
+		challenge,
 
-			// RFC 6750 section 3.1: a request that sent a token learns it was rejected.
-			if (req.headers.has("Authorization")) {
-				params.unshift('error="invalid_token"');
-			}
+		authenticate: async (req, verify) => {
+			// A malformed or empty Bearer header gets invalid_token, not RFC 6750's 400 invalid_request.
+			const token = BEARER.exec(req.headers.get("Authorization") ?? "")?.[1];
 
-			return new Response(null, {
-				status: 401,
-				headers: { "WWW-Authenticate": `Bearer ${params.join(", ")}` },
-			});
+			return (token ? await verify(token) : null) ?? challenge(req);
 		},
 
 		readConsent: async (req, consent) =>

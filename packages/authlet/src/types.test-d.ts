@@ -96,4 +96,24 @@ createAuthlet<Capabilities>({
 	},
 }) satisfies Authlet<Capabilities>;
 
-export { consentPost };
+// The resource route: a `Response` is returned as is, and the rest is the verifier's type.
+const resourceRoute = async (req: Request): Promise<Response> => {
+	const auth = await authlet.authenticate(req, (token) =>
+		Promise.resolve(token ? { userId: token } : null),
+	);
+
+	if (auth instanceof Response) {
+		return auth;
+	}
+
+	auth.userId satisfies string;
+
+	return new Response(auth.userId);
+};
+
+void authlet.authenticate(new Request("https://cms.example.com"), () =>
+	// @ts-expect-error `verify` must resolve to an object or `null`.
+	Promise.resolve("token"),
+);
+
+export { consentPost, resourceRoute };

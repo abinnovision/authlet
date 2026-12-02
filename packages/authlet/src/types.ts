@@ -169,6 +169,15 @@ export interface Authlet<
 	 */
 	challenge: (req: Request) => Response;
 
+	/**
+	 * The app's auth info for a request bearing `Authorization: Bearer <token>` that `verify`
+	 * accepts, else the `challenge` 401 (with `error="invalid_token"` when a bearer token was sent).
+	 */
+	authenticate: <T extends object>(
+		req: Request,
+		verify: (token: string) => Promise<T | null>,
+	) => Promise<T | Response>;
+
 	/** The pending authorization behind a sealed consent, or `null` if it's invalid, expired or for another user. */
 	readConsent: (
 		req: Request,

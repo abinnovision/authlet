@@ -12,7 +12,9 @@ import type { TokenHooks } from "./types.js";
 const ISSUER = "https://cms.example.com/api/mcp/oauth";
 const REDIRECT_URI = "http://127.0.0.1:3000/callback";
 
-const createTokenHooks = (): TokenHooks<string[], { id: string }> => {
+const createTokenHooks = (latest: {
+	accessToken: string;
+}): TokenHooks<string[], { id: string }> => {
 	const used = new Set<string>();
 	let counter = 0;
 	const next = () => `rt-${String((counter += 1))}`;
@@ -26,8 +28,10 @@ const createTokenHooks = (): TokenHooks<string[], { id: string }> => {
 
 			used.add(refreshToken);
 
+			latest.accessToken = `access-for-${refreshToken}`;
+
 			return Promise.resolve({
-				accessToken: `access-for-${refreshToken}`,
+				accessToken: latest.accessToken,
 				expiresIn: 3600,
 				refreshToken: next(),
 			});
@@ -37,6 +41,7 @@ const createTokenHooks = (): TokenHooks<string[], { id: string }> => {
 
 describe.each(["oauth2", "oidc"] as const)("with %s discovery", (algorithm) => {
 	it("completes registration, authorization, code exchange and refresh", async () => {
+		const latest = { accessToken: "" };
 		const authlet = createAuthlet<string[], { id: string }>({
 			resource: "https://cms.example.com/api/mcp",
 			getUser: (req) =>
@@ -46,7 +51,7 @@ describe.each(["oauth2", "oidc"] as const)("with %s discovery", (algorithm) => {
 			loginUrl: (returnTo) => `/login?redirect=${encodeURIComponent(returnTo)}`,
 			consentPage: "/consent",
 			secret: "a-test-secret-that-is-long-enough!",
-			tokens: createTokenHooks(),
+			tokens: createTokenHooks(latest),
 		});
 		const options = {
 			[oauth.customFetch]: async (
@@ -140,5 +145,53 @@ describe.each(["oauth2", "oidc"] as const)("with %s discovery", (algorithm) => {
 		);
 
 		expect(refreshed.access_token).toBe("access-for-rt-2");
+
+		// The resource route accepts only the latest access token.
+		const resource = new URL("https://cms.example.com/api/mcp");
+		const route = async (req: Request) => {
+			const auth = await authlet.authenticate(req, (token) =>
+				Promise.resolve(token === latest.accessToken ? { token } : null),
+			);
+
+			return auth instanceof Response ? auth : Response.json(auth);
+		};
+
+		const resourceOptions = {
+			[oauth.customFetch]: async (
+				url: string,
+				{ headers, method }: oauth.CustomFetchOptions<string, unknown>,
+			) => await route(new Request(url, { headers, method })),
+		};
+		const accessed = await oauth.protectedResourceRequest(
+			refreshed.access_token,
+			"GET",
+			resource,
+			undefined,
+			undefined,
+			resourceOptions,
+		);
+
+		await expect(accessed.json()).resolves.toEqual({
+			token: "access-for-rt-2",
+		});
+
+		const stale = await oauth
+			.protectedResourceRequest(
+				tokens.access_token,
+				"GET",
+				resource,
+				undefined,
+				undefined,
+				resourceOptions,
+			)
+			.catch((error: unknown) => error);
+
+		expect(stale).toBeInstanceOf(oauth.WWWAuthenticateChallengeError);
+		expect(
+			(stale as oauth.WWWAuthenticateChallengeError).cause[0]?.parameters,
+		).toMatchObject({
+			error: "invalid_token",
+			resource_metadata: `${ISSUER}/.well-known/oauth-protected-resource`,
+		});
 	});
 });

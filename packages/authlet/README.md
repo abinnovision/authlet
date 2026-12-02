@@ -32,8 +32,18 @@ The app also owns the consent screen. authlet redirects to `consentPage?consent=
 `?error=…` for a broken link. The page reads the request with `readConsent`, and its POST handler
 calls `decide`.
 
-Access tokens belong to the app too: authlet never validates them. The protected resource checks
-them with the app's own auth and calls `challenge(req)` when there is none.
+Access tokens belong to the app too. On the protected resource, `authenticate` reads the bearer
+token and hands it to the app's `verify`, which checks it, including that it was issued for this
+resource (the audience), and returns the app's auth info or `null`. A missing or rejected token
+gets the `challenge` 401.
+
+```ts
+const auth = await authlet.authenticate(req, verifyToken);
+
+if (auth instanceof Response) {
+  return auth;
+}
+```
 
 ### App-specific authorization data
 
