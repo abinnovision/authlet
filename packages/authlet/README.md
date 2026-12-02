@@ -4,7 +4,7 @@ A small, stateless OAuth 2.1 authorization server built only on Web `Request` an
 so it runs on Node, Deno, Bun and edge runtimes. Bring your own users, sessions and tokens.
 
 It serves the authorization code flow with PKCE for public clients: dynamic client registration
-(RFC 7591), resource indicators (RFC 8707), protected resource metadata (RFC 9728) and refresh
+(RFC 7591), optional [Client ID Metadata Documents](#client-id-metadata-documents), resource indicators (RFC 8707), protected resource metadata (RFC 9728) and refresh
 token rotation. That is the profile MCP clients use, so an MCP server is the typical host, but
 any API that wants this flow can use it. It has no client credentials or device flow, and no
 OpenID Connect ID tokens.
@@ -94,13 +94,17 @@ authlet can't check these, because they happen in the app:
    one code both succeed. Never apply a reuse leeway to `"authorization_code"`, and revoke the whole token
    family when a used refresh token comes back (RFC 9700 section 4.14).
 2. Treat the consent page as a security boundary:
-   - Show the client name as unverified: anyone can register any name.
+   - Show the client name as unverified: anyone can register any name or write it into a
+     metadata document. For `client.kind === "metadata"`, show `client.host` as the client's
+     identity instead.
    - Show the redirect URI's host (`new URL(client.redirectUri).host`), which is where the code
-     goes.
+     goes. For a metadata client, warn when it is loopback (`127.0.0.1`, `localhost`): anyone can
+     claim a public client's document from their own machine.
    - Send `Content-Security-Policy: frame-ancestors 'none'` and `Referrer-Policy: no-referrer`
      (the URL carries the sealed consent).
    - Never skip the page for a client the user allowed before: every registration gets a new
-     `client_id`, so there is no stable client identity to remember.
+     `client_id`, and a metadata client is only as trustworthy as its host, so there is no
+     stable client identity to remember.
 3. On the login page, only follow a `returnTo` that starts with a single `/`. authlet always
    passes a relative path, but the login page must not become an open redirect.
 4. Use a session cookie with `SameSite=Lax` or stricter. `decide` refuses cross-site submissions
@@ -109,6 +113,41 @@ authlet can't check these, because they happen in the app:
    control. Anyone with it can forge client IDs and consents, and there is no key rotation yet.
 6. Derive a function-valued `resource` or `issuer` from trusted configuration only. Never take it
    from `Host` or `X-Forwarded-*` headers without an allowlist.
+
+## Client ID Metadata Documents
+
+MCP clients may use an https URL as their `client_id` instead of registering: the URL serves a
+JSON document with the client's name and redirect URIs
+([draft-ietf-oauth-client-id-metadata-document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)).
+authlet supports this when the app passes `fetchClientMetadata`, a `fetch`-compatible function,
+and then advertises `client_id_metadata_document_supported: true`. Without it, nothing is
+fetched and URL client IDs are refused at every endpoint, including codes and consents issued
+before it was turned off.
+
+```ts
+fetchClientMetadata: (url, init) => guardedFetch(url, init), // Node: a fetch that blocks private IPs
+fetchClientMetadata: (url, init) => fetch(url, init), // Workers: can't reach private ranges, add a rate limit
+```
+
+authlet fetches the document at the authorization endpoint, only for signed-in users, with
+`Accept: application/json` and `redirect: "manual"`. It refuses IP literals, `localhost` names and
+the issuer before fetching, and accepts only a 200 JSON response that wasn't redirected, read
+within 5 seconds and 5 KB. The client name is sealed into the consent, so the document is fetched
+once per authorization. Any failure sends the browser to `consentPage?error=invalid_link`.
+
+The function is the app's SSRF control, so it must:
+
+- Refuse private and special-use addresses (RFC 6890) after DNS resolution, such as through an
+  undici `Agent` with a checking `lookup` or an egress proxy. authlet's own checks see only the
+  URL.
+- Allowlist hosts or rate-limit fetches. Any site can send a signed-in user's browser to
+  `/authorize` with a URL `client_id` of its choosing, so signed-in users can be made to trigger
+  fetches of arbitrary URLs.
+- Cache by HTTP cache headers if it caches at all, but never cache errors.
+
+The token endpoint never refetches the document, so a client whose document is withdrawn keeps
+its refresh tokens. To cut it off, refuse it in `tokens.refresh`, which gets `client.id` (the URL)
+and `client.kind`.
 
 ## Interface
 
@@ -122,6 +161,7 @@ const authlet = createAuthlet<Capabilities, AppUser>({
     `/admin/login?redirect=${encodeURIComponent(returnTo)}`,
   consentPage: "/admin/mcp/authorize", // gets ?consent=… or ?error=…
   secret: process.env.AUTHLET_SECRET!, // >= 32 chars, or an AES-GCM CryptoKey
+  fetchClientMetadata: guardedFetch, // optional, enables Client ID Metadata Documents
   tokens: {
     issue: async ({ user, client, authorization, resource }) => ({
       refreshToken,
@@ -149,6 +189,8 @@ The full types are in [`src/types.ts`](src/types.ts).
     invalid requests go to `consentPage?error=invalid_link`, never to the client.
   - `consent.ts`: `readConsent` and `decide`, with `Sec-Fetch-*` checks and `iss` (RFC 9207).
   - `token.ts`: authorization code and refresh grants, single-use codes via refresh rotation.
+- `src/client.ts`: Client ID Metadata Documents: client ID URL checks, the bounded fetch and
+  document validation.
 - `src/conformance.spec.ts`: the full flow driven by `oauth4webapi` with both discovery styles.
 - `src/types.ts`: the public types; `src/types.test-d.ts`: an MCP server's usage, type-checked.
 - `src/seal.ts`: the sealer, typed per sealed value (jose JWE, HKDF-derived key, `typ` and `iss`
@@ -190,9 +232,6 @@ host's requests.
 
 ## Planned
 
-- Client ID Metadata Documents (MCP `2026-07-28` prefers them over dynamic registration):
-  `client_id_metadata_document_supported` in metadata, fetching and validating https `client_id`
-  documents, with a decision on restricting what it may fetch.
 - `authlet/node`: a `node:http` / Express bridge.
 - A private example app that runs the flow against MCP Inspector over real HTTP.
 - Scopes (`scopes_supported`, `scope` in the challenge, `insufficient_scope`), key rotation.

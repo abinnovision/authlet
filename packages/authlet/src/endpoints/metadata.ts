@@ -7,7 +7,10 @@ import type { AuthletUrls } from "../urls.js";
  * carries the fields OpenID discovery requires, since some clients (MCP among them) read it from
  * `openid-configuration`; no ID tokens are issued.
  */
-const authorizationServerMetadata = (urls: AuthletUrls): Response =>
+const authorizationServerMetadata = (
+	urls: AuthletUrls,
+	clientMetadataDocuments: boolean,
+): Response =>
 	json({
 		issuer: urls.issuer,
 		authorization_endpoint: urls.authorizationEndpoint,
@@ -21,6 +24,9 @@ const authorizationServerMetadata = (urls: AuthletUrls): Response =>
 		authorization_response_iss_parameter_supported: true,
 		subject_types_supported: ["public"],
 		id_token_signing_alg_values_supported: ["RS256"],
+		...(clientMetadataDocuments
+			? { client_id_metadata_document_supported: true }
+			: {}),
 	});
 
 /** Protected resource metadata (RFC 9728) for the resource. */

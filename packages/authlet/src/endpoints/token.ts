@@ -1,3 +1,4 @@
+import { isClientIdUrl } from "../client.js";
 import { json, oauthError, readBody } from "../http.js";
 import { verifyCodeChallenge } from "../pkce.js";
 
@@ -87,6 +88,13 @@ const token = async <TAuthorization, TUser extends AuthletUser>(
 		return oauthError("invalid_request");
 	}
 
+	const kind = isClientIdUrl(clientId) ? "metadata" : "registered";
+
+	// Metadata clients lose access as soon as the app turns Client ID Metadata Documents off.
+	if (kind === "metadata" && !ctx.options.fetchClientMetadata) {
+		return oauthError("invalid_client");
+	}
+
 	const isCode = grantType === "authorization_code";
 	const grant = isCode
 		? await unsealCode(ctx, form, clientId)
@@ -100,7 +108,7 @@ const token = async <TAuthorization, TUser extends AuthletUser>(
 		grant &&
 		(await ctx.options.tokens.refresh({
 			refreshToken: grant.refreshToken,
-			client: { id: clientId },
+			client: { id: clientId, kind },
 			grantType,
 		}));
 
