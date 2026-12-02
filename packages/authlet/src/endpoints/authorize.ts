@@ -1,3 +1,4 @@
+import { isClientIdUrl, resolveClient } from "../client.js";
 import { getBrowserUser, toConsentPage } from "../context.js";
 import { redirect } from "../http.js";
 import { isCodeChallenge } from "../pkce.js";
@@ -23,16 +24,6 @@ const authorize = async <TAuthorization, TUser extends AuthletUser>(
 	const url = new URL(req.url);
 	const params = url.searchParams;
 	const clientId = params.get("client_id");
-	const client = await sealer.unseal({
-		issuer: urls.issuer,
-		type: "client",
-		value: clientId,
-	});
-
-	// Optional when the client registered only one.
-	const redirectUri =
-		params.get("redirect_uri") ??
-		(client?.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
 	const codeChallenge = params.get("code_challenge");
 	const state = params.get("state");
 
@@ -41,9 +32,6 @@ const authorize = async <TAuthorization, TUser extends AuthletUser>(
 
 	if (
 		!clientId ||
-		!client ||
-		!redirectUri ||
-		!isRegisteredRedirectUri(redirectUri, client.redirectUris) ||
 		params.get("response_type") !== "code" ||
 		params.get("code_challenge_method") !== "S256" ||
 		!codeChallenge ||
@@ -55,10 +43,26 @@ const authorize = async <TAuthorization, TUser extends AuthletUser>(
 		return toConsentPage(ctx, { error: "invalid_link" });
 	}
 
+	// Before resolving the client, so signed-out requests never fetch a metadata document.
 	const user = await getBrowserUser(ctx);
 
 	if (!user) {
 		return redirect(options.loginUrl(url.pathname + url.search, req));
+	}
+
+	const client = await resolveClient(ctx, clientId);
+
+	// Optional when the client registered only one.
+	const redirectUri =
+		params.get("redirect_uri") ??
+		(client?.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
+
+	if (
+		!client ||
+		!redirectUri ||
+		!isRegisteredRedirectUri(redirectUri, client.redirectUris)
+	) {
+		return toConsentPage(ctx, { error: "invalid_link" });
 	}
 
 	const consent = await sealer.seal({
@@ -71,6 +75,7 @@ const authorize = async <TAuthorization, TUser extends AuthletUser>(
 			resource,
 			userId: user.id,
 			...(state === null ? {} : { state }),
+			...(isClientIdUrl(clientId) ? { clientName: client.name } : {}),
 		},
 	});
 

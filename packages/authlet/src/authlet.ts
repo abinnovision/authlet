@@ -71,7 +71,8 @@ const createAuthlet: CreateAuthlet = <
 		authorizationServerMetadata: {
 			method: "GET",
 			cors: true,
-			run: ({ urls }) => authorizationServerMetadata(urls),
+			run: ({ urls }) =>
+				authorizationServerMetadata(urls, Boolean(options.fetchClientMetadata)),
 		},
 		resourceMetadata: {
 			method: "GET",

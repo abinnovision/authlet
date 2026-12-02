@@ -18,6 +18,12 @@ const DEFAULT_CLIENT_NAME = "An OAuth client";
 const MAX_NAME_LENGTH = 100;
 const MAX_REDIRECT_URIS = 10;
 
+/** A client's self-asserted name, trimmed and capped, or a neutral default. */
+const toClientName = (name: unknown): string =>
+	typeof name === "string" && name.trim()
+		? name.trim().slice(0, MAX_NAME_LENGTH)
+		: DEFAULT_CLIENT_NAME;
+
 /**
  * Dynamic client registration (RFC 7591) for public clients. Nothing is stored: the client's
  * name and redirect URIs are sealed into its `client_id`. Requested auth methods, grant and
@@ -50,10 +56,7 @@ const register = async ({
 		return oauthError("invalid_redirect_uri");
 	}
 
-	const name =
-		typeof clientName === "string" && clientName.trim()
-			? clientName.trim().slice(0, MAX_NAME_LENGTH)
-			: DEFAULT_CLIENT_NAME;
+	const name = toClientName(clientName);
 	const clientId = await sealer.seal({
 		issuer: urls.issuer,
 		type: "client",
@@ -74,4 +77,4 @@ const register = async ({
 	);
 };
 
-export { register };
+export { register, toClientName };

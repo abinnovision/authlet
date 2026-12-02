@@ -1,3 +1,4 @@
+import { isClientIdUrl } from "../client.js";
 import { getBrowserUser, toConsentPage } from "../context.js";
 import { redirect, withParams } from "../http.js";
 
@@ -23,28 +24,39 @@ const loadConsent = async <TAuthorization, TUser extends AuthletUser>(
 ): Promise<LoadedConsent<TUser> | null> => {
 	const { issuer } = ctx.urls;
 	const consent = await ctx.sealer.unseal({ issuer, type: "consent", value });
-	const client =
-		consent &&
-		(await ctx.sealer.unseal({
-			issuer,
-			type: "client",
-			value: consent.clientId,
-		}));
 	const user = await getBrowserUser(ctx);
 
-	if (!consent || !client || user?.id !== consent.userId) {
+	if (!consent || user?.id !== consent.userId) {
 		return null;
 	}
 
-	return {
-		consent,
-		client: {
-			id: consent.clientId,
-			name: client.name,
-			redirectUri: consent.redirectUri,
-		},
-		user,
-	};
+	const { clientId: id, redirectUri, clientName } = consent;
+	let client: AuthletClient | undefined;
+
+	if (isClientIdUrl(id)) {
+		// Refused once the app turns Client ID Metadata Documents off.
+		if (ctx.options.fetchClientMetadata && clientName !== undefined) {
+			client = {
+				id,
+				kind: "metadata",
+				host: new URL(id).hostname,
+				name: clientName,
+				redirectUri,
+			};
+		}
+	} else {
+		const registered = await ctx.sealer.unseal({
+			issuer,
+			type: "client",
+			value: id,
+		});
+
+		if (registered) {
+			client = { id, kind: "registered", name: registered.name, redirectUri };
+		}
+	}
+
+	return client ? { consent, client, user } : null;
 };
 
 const readConsent = async <TAuthorization, TUser extends AuthletUser>(

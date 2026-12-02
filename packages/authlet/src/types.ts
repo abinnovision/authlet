@@ -10,15 +10,28 @@ export interface AuthletUser {
 	id: string;
 }
 
-/** The client being authorized, as known from its registration or metadata document. */
-export interface AuthletClient {
+/**
+ * The client being authorized, as known from its registration (`kind: "registered"`) or its
+ * metadata document (`kind: "metadata"`).
+ */
+export type AuthletClient = {
 	/** The `client_id`: a sealed registration (RFC 7591) or an https metadata document URL. */
 	id: string;
+
+	/** Asserted by the client itself, so unverified. */
 	name: string;
 
 	/** The redirect URI used for this authorization, one of those the client registered. */
 	redirectUri: string;
-}
+} & (
+	| { kind: "registered" }
+	| {
+			kind: "metadata";
+
+			/** The hostname of the metadata document URL: the client's identity to show on the consent page. */
+			host: string;
+	  }
+);
 
 /**
  * What `issue` creates for a new authorization: only the app's refresh token. It is sealed into
@@ -54,7 +67,7 @@ export interface IssueTokensArgs<TAuthorization, TUser extends AuthletUser> {
 
 export interface RefreshTokensArgs {
 	refreshToken: string;
-	client: Pick<AuthletClient, "id">;
+	client: Pick<AuthletClient, "id" | "kind">;
 
 	/**
 	 * The token request's `grant_type`. On `"authorization_code"` the token must never have been
@@ -134,6 +147,16 @@ export interface AuthletOptions<
 	secret: string | CryptoKey;
 
 	tokens: TokenHooks<TAuthorization, TUser>;
+
+	/**
+	 * Enables Client ID Metadata Documents: an https `client_id` names a JSON document describing
+	 * the client, fetched with this function at the authorization endpoint for signed-in users.
+	 * authlet passes `Accept: application/json`, `redirect: "manual"` and an abort signal, and bounds
+	 * the fetch and body read itself (5 seconds, 5 KB). It must refuse private and special-use
+	 * addresses and allowlist or rate-limit hosts, since any site can make a signed-in user's
+	 * browser trigger a fetch. It may cache by HTTP cache headers, but never errors.
+	 */
+	fetchClientMetadata?: (url: string, init: RequestInit) => Promise<Response>;
 }
 
 /** A pending authorization, as shown on the consent page. */

@@ -89,6 +89,7 @@ createAuthlet<Capabilities>({
 	loginUrl: (returnTo) => returnTo,
 	consentPage: "/consent",
 	secret: "a-secret-of-at-least-32-characters",
+	fetchClientMetadata: fetch,
 	tokens: {
 		// @ts-expect-error Without an explicit TUser, `issue` only sees `id`.
 		issue: async ({ user }) => await mint(user, {}),
@@ -116,4 +117,16 @@ void authlet.authenticate(new Request("https://cms.example.com"), () =>
 	Promise.resolve("token"),
 );
 
-export { consentPost, resourceRoute };
+// Only metadata clients have a host, the identity the consent page shows for them.
+const clientIdentity = (consent: Consent<McpUser>): string => {
+	if (consent.client.kind === "metadata") {
+		return consent.client.host;
+	}
+
+	// @ts-expect-error A registered client has no host.
+	void consent.client.host;
+
+	return consent.client.name;
+};
+
+export { clientIdentity, consentPost, resourceRoute };
