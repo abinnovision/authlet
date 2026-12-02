@@ -89,6 +89,7 @@ createAuthlet<Capabilities>({
 	loginUrl: (returnTo) => returnTo,
 	consentPage: "/consent",
 	secret: "a-secret-of-at-least-32-characters",
+	fetchClientMetadata: fetch,
 	tokens: {
 		// @ts-expect-error Without an explicit TUser, `issue` only sees `id`.
 		issue: async ({ user }) => await mint(user, {}),
@@ -96,4 +97,36 @@ createAuthlet<Capabilities>({
 	},
 }) satisfies Authlet<Capabilities>;
 
-export { consentPost };
+// The resource route: a `Response` is returned as is, and the rest is the verifier's type.
+const resourceRoute = async (req: Request): Promise<Response> => {
+	const auth = await authlet.authenticate(req, (token) =>
+		Promise.resolve(token ? { userId: token } : null),
+	);
+
+	if (auth instanceof Response) {
+		return auth;
+	}
+
+	auth.userId satisfies string;
+
+	return new Response(auth.userId);
+};
+
+void authlet.authenticate(new Request("https://cms.example.com"), () =>
+	// @ts-expect-error `verify` must resolve to an object or `null`.
+	Promise.resolve("token"),
+);
+
+// Only metadata clients have a host, the identity the consent page shows for them.
+const clientIdentity = (consent: Consent<McpUser>): string => {
+	if (consent.client.kind === "metadata") {
+		return consent.client.host;
+	}
+
+	// @ts-expect-error A registered client has no host.
+	void consent.client.host;
+
+	return consent.client.name;
+};
+
+export { clientIdentity, consentPost, resourceRoute };

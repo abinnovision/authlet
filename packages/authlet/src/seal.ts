@@ -16,6 +16,9 @@ interface SealedValues {
 		state?: string;
 		resource: string;
 		userId: string;
+
+		/** The metadata document's client name, so the consent page needs no second fetch. */
+		clientName?: string;
 	};
 
 	/** The authorization code, carrying the refresh token the app issued on consent. */

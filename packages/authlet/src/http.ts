@@ -16,18 +16,52 @@ const oauthError = (error: string, status = 400): Response =>
 const MAX_BODY_LENGTH = 16_384;
 
 /**
- * The request body as text, or `null` when it is too large.
- * shortcut: a chunked body without `Content-Length` is buffered before the check; stream it with
- * a byte cap if hosts don't limit bodies themselves.
+ * The body as text, or `null` once it passes `max` bytes, which cancels the stream. `signal`
+ * cancels it too, for a caller whose deadline fires mid-read.
  */
-const readBody = async (req: Request): Promise<string | null> => {
-	if (Number(req.headers.get("Content-Length")) > MAX_BODY_LENGTH) {
-		return null;
+const readBody = async (
+	message: Request | Response,
+	max = MAX_BODY_LENGTH,
+	signal?: AbortSignal,
+): Promise<string | null> => {
+	if (!message.body) {
+		return "";
 	}
 
-	const body = await req.text();
+	const reader = message.body.getReader();
+	const decoder = new TextDecoder();
+	let length = 0;
+	let text = "";
 
-	return body.length > MAX_BODY_LENGTH ? null : body;
+	// An aborted fetch errors its stream, which makes `cancel` reject.
+	signal?.addEventListener(
+		"abort",
+		() => {
+			reader.cancel().catch(() => undefined);
+		},
+		{ once: true },
+	);
+
+	// Chunks are read in order, one at a time.
+	/* eslint-disable no-await-in-loop */
+	for (;;) {
+		const { done, value } = await reader.read();
+
+		if (done) {
+			return text + decoder.decode();
+		}
+
+		length += value.byteLength;
+
+		if (length > max) {
+			await reader.cancel();
+
+			return null;
+		}
+
+		text += decoder.decode(value, { stream: true });
+	}
+	/* eslint-enable no-await-in-loop */
 };
 
 /** 302 for GET requests; 303 after a form POST, so the browser follows with a GET. */

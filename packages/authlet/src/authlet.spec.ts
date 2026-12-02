@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAuthlet } from "./authlet.js";
 
-import type { Authlet, TokenHooks } from "./types.js";
+import type { Authlet, AuthletOptions, TokenHooks } from "./types.js";
 
 const RESOURCE = "https://cms.example.com/api/mcp";
 const ISSUER = `${RESOURCE}/oauth`;
@@ -59,7 +59,10 @@ const createStore = (refuse = false) => {
 	return { tokens, hooks };
 };
 
-const setup = ({ refuse = false } = {}) => {
+const setup = ({
+	refuse = false,
+	fetchClientMetadata,
+}: Pick<AuthletOptions, "fetchClientMetadata"> & { refuse?: boolean } = {}) => {
 	const store = createStore(refuse);
 	const authlet = createAuthlet<Authorization, User>({
 		resource: RESOURCE,
@@ -75,6 +78,7 @@ const setup = ({ refuse = false } = {}) => {
 		consentPage: "/consent",
 		secret: SECRET,
 		tokens: store.hooks,
+		...(fetchClientMetadata ? { fetchClientMetadata } : {}),
 	});
 
 	return { authlet, store };
@@ -222,7 +226,12 @@ describe("createAuthlet", () => {
 					consent,
 				),
 			).resolves.toEqual({
-				client: { id: clientId, name: "Inspector", redirectUri: REDIRECT_URI },
+				client: {
+					id: clientId,
+					kind: "registered",
+					name: "Inspector",
+					redirectUri: REDIRECT_URI,
+				},
 				user: { id: "users:alice", collection: "users" },
 				resource: RESOURCE,
 			});
@@ -378,6 +387,75 @@ describe("createAuthlet", () => {
 			);
 
 			expect(res.headers.get("WWW-Authenticate")).toMatch(
+				/^Bearer error="invalid_token", /,
+			);
+		});
+
+		it("does not report an error for another scheme", () => {
+			const { authlet } = setup();
+			const res = authlet.challenge(
+				new Request(RESOURCE, { headers: { Authorization: "Basic x" } }),
+			);
+
+			expect(res.headers.get("WWW-Authenticate")).not.toContain("error=");
+		});
+	});
+
+	describe("authenticate", () => {
+		const request = (authorization?: string) =>
+			new Request(RESOURCE, {
+				headers: authorization ? { Authorization: authorization } : {},
+			});
+
+		it.each(["Bearer t", "bearer t"])(
+			"returns verify's result for %s",
+			async (header) => {
+				const { authlet } = setup();
+
+				await expect(
+					authlet.authenticate(request(header), (t) =>
+						Promise.resolve(t === "t" ? { id: "u" } : null),
+					),
+				).resolves.toEqual({ id: "u" });
+			},
+		);
+
+		it.each([[undefined], ["Basic x"]])(
+			"answers %s with a challenge without error",
+			async (header) => {
+				const { authlet } = setup();
+				const verify = vi.fn();
+				const res = await authlet.authenticate(request(header), verify);
+
+				expect((res as Response).status).toBe(401);
+				expect((res as Response).headers.get("WWW-Authenticate")).not.toContain(
+					"error=",
+				);
+				expect(verify).not.toHaveBeenCalled();
+			},
+		);
+
+		it.each(["Bearer", "Bearer ", "Bearer a b", "Bearer a;b"])(
+			"rejects %j without calling verify",
+			async (header) => {
+				const { authlet } = setup();
+				const verify = vi.fn();
+				const res = await authlet.authenticate(request(header), verify);
+
+				expect((res as Response).headers.get("WWW-Authenticate")).toMatch(
+					/^Bearer error="invalid_token", /,
+				);
+				expect(verify).not.toHaveBeenCalled();
+			},
+		);
+
+		it("rejects a token verify refuses", async () => {
+			const { authlet } = setup();
+			const res = await authlet.authenticate(request("Bearer t"), () =>
+				Promise.resolve(null),
+			);
+
+			expect((res as Response).headers.get("WWW-Authenticate")).toMatch(
 				/^Bearer error="invalid_token", /,
 			);
 		});
@@ -673,6 +751,298 @@ describe("createAuthlet", () => {
 			});
 
 			await expect(res.json()).resolves.toEqual({ error: "invalid_grant" });
+		});
+	});
+
+	describe("client metadata documents", () => {
+		const CLIENT_URL = "https://client.example.com/oauth/metadata.json";
+		const DOCUMENT = {
+			client_id: CLIENT_URL,
+			client_name: "Metadata client",
+			redirect_uris: [REDIRECT_URI],
+		};
+
+		/** A stub `fetchClientMetadata` answering every URL with `res`. */
+		const serve = (res: () => Response | Promise<Response>) =>
+			vi.fn((_url: string, _init: RequestInit) => Promise.resolve(res()));
+
+		const consentFor = async (authlet: Authlet<Authorization, User>) =>
+			location(
+				await handle(authlet, asUser(authorizeUrl(CLIENT_URL), "alice")),
+			).searchParams.get("consent") ?? "";
+
+		it("advertises support only when enabled", async () => {
+			const metadata = async (authlet: Authlet<Authorization, User>) =>
+				(await (
+					await handle(
+						authlet,
+						new Request(`${ISSUER}/.well-known/openid-configuration`),
+					)
+				).json()) as Record<string, unknown>;
+
+			expect(await metadata(setup().authlet)).not.toHaveProperty(
+				"client_id_metadata_document_supported",
+			);
+			expect(
+				await metadata(
+					setup({ fetchClientMetadata: serve(() => Response.json(DOCUMENT)) })
+						.authlet,
+				),
+			).toMatchObject({ client_id_metadata_document_supported: true });
+		});
+
+		it("authorizes, issues and rotates tokens for a metadata client", async () => {
+			const fetcher = serve(() => Response.json(DOCUMENT));
+			const { authlet, store } = setup({ fetchClientMetadata: fetcher });
+			const issue = vi.spyOn(store.hooks, "issue");
+			const refresh = vi.spyOn(store.hooks, "refresh");
+			const consent = await consentFor(authlet);
+			const client = {
+				id: CLIENT_URL,
+				kind: "metadata",
+				host: "client.example.com",
+				name: "Metadata client",
+				redirectUri: REDIRECT_URI,
+			};
+
+			expect(fetcher).toHaveBeenCalledOnce();
+			expect(fetcher.mock.calls[0]?.[0]).toBe(CLIENT_URL);
+
+			const init = fetcher.mock.calls[0]?.[1];
+
+			expect(init?.redirect).toBe("manual");
+			expect(new Headers(init?.headers).get("Accept")).toBe("application/json");
+			expect(init?.signal).toBeInstanceOf(AbortSignal);
+			await expect(
+				authlet.readConsent(
+					asUser("https://cms.example.com/consent", "alice"),
+					consent,
+				),
+			).resolves.toMatchObject({ client });
+
+			const decided = await authlet.decide(
+				asUser("https://cms.example.com/consent", "alice", { method: "POST" }),
+				{ consent, allow: true, authorization: { posts: ["read"] } },
+			);
+
+			expect(issue.mock.calls[0]?.[0].client).toEqual(client);
+
+			const exchanged = (await (
+				await tokenRequest(authlet, {
+					grant_type: "authorization_code",
+					client_id: CLIENT_URL,
+					code: location(decided).searchParams.get("code") ?? "",
+					code_verifier: VERIFIER,
+				})
+			).json()) as { refresh_token: string };
+			const refreshed = await tokenRequest(authlet, {
+				grant_type: "refresh_token",
+				client_id: CLIENT_URL,
+				refresh_token: exchanged.refresh_token,
+			});
+
+			await expect(refreshed.json()).resolves.toMatchObject({
+				access_token: "access-for-rt-2",
+			});
+			expect(refresh.mock.calls.map(([args]) => args.client)).toEqual([
+				{ id: CLIENT_URL, kind: "metadata" },
+				{ id: CLIENT_URL, kind: "metadata" },
+			]);
+			// Fetched at the authorization endpoint only.
+			expect(fetcher).toHaveBeenCalledOnce();
+		});
+
+		it("refuses metadata clients without fetching when disabled", async () => {
+			const fetchSpy = vi.spyOn(globalThis, "fetch");
+			const { authlet } = setup();
+			const res = await handle(
+				authlet,
+				asUser(authorizeUrl(CLIENT_URL), "alice"),
+			);
+			const token = await tokenRequest(authlet, {
+				grant_type: "refresh_token",
+				client_id: CLIENT_URL,
+				refresh_token: "x",
+			});
+
+			expect(res.headers.get("Location")).toBe("/consent?error=invalid_link");
+			await expect(token.json()).resolves.toEqual({ error: "invalid_client" });
+			expect(fetchSpy).not.toHaveBeenCalled();
+			fetchSpy.mockRestore();
+		});
+
+		it("refuses a code and a consent once disabled", async () => {
+			const enabled = setup({
+				fetchClientMetadata: serve(() => Response.json(DOCUMENT)),
+			});
+			const consent = await consentFor(enabled.authlet);
+			const decided = await enabled.authlet.decide(
+				asUser("https://cms.example.com/consent", "alice", { method: "POST" }),
+				{ consent, allow: true, authorization: {} },
+			);
+			const { authlet } = setup();
+			const token = await tokenRequest(authlet, {
+				grant_type: "authorization_code",
+				client_id: CLIENT_URL,
+				code: location(decided).searchParams.get("code") ?? "",
+				code_verifier: VERIFIER,
+			});
+
+			await expect(
+				authlet.readConsent(
+					asUser("https://cms.example.com/consent", "alice"),
+					consent,
+				),
+			).resolves.toBeNull();
+			await expect(token.json()).resolves.toEqual({ error: "invalid_client" });
+		});
+
+		it.each([
+			"https://localhost/c",
+			"https://127.0.0.1/c",
+			"https://client.example.com",
+			ISSUER,
+		])("refuses %s without fetching", async (clientId) => {
+			const fetcher = serve(() => Response.json(DOCUMENT));
+			const { authlet } = setup({ fetchClientMetadata: fetcher });
+			const res = await handle(
+				authlet,
+				asUser(authorizeUrl(clientId), "alice"),
+			);
+
+			expect(res.headers.get("Location")).toBe("/consent?error=invalid_link");
+			expect(fetcher).not.toHaveBeenCalled();
+		});
+
+		it("sends a signed-out user to login without fetching", async () => {
+			const fetcher = serve(() => Response.json(DOCUMENT));
+			const { authlet } = setup({ fetchClientMetadata: fetcher });
+			const res = await handle(authlet, new Request(authorizeUrl(CLIENT_URL)));
+
+			expect(location(res).pathname).toBe("/login");
+			expect(fetcher).not.toHaveBeenCalled();
+		});
+
+		const withProperty = (res: Response, name: string, value: unknown) =>
+			Object.defineProperty(res, name, { value });
+
+		it.each<[string, () => Response | Promise<Response>]>([
+			[
+				"a redirect",
+				() =>
+					new Response(null, {
+						status: 302,
+						headers: { Location: CLIENT_URL },
+					}),
+			],
+			["a 404", () => new Response(null, { status: 404 })],
+			[
+				"HTML",
+				() =>
+					new Response(JSON.stringify(DOCUMENT), {
+						headers: { "Content-Type": "text/html" },
+					}),
+			],
+			[
+				"JSON text sequences",
+				() =>
+					new Response(JSON.stringify(DOCUMENT), {
+						headers: { "Content-Type": "application/json-seq" },
+					}),
+			],
+			[
+				"JSON that doesn't parse",
+				() =>
+					Response.json(DOCUMENT)
+						.text()
+						.then(
+							(text) =>
+								new Response(text.slice(1), {
+									headers: { "Content-Type": "application/json" },
+								}),
+						),
+			],
+			[
+				"a followed redirect",
+				() => withProperty(Response.json(DOCUMENT), "redirected", true),
+			],
+			[
+				"another URL",
+				() =>
+					withProperty(
+						Response.json(DOCUMENT),
+						"url",
+						"https://evil.example/c",
+					),
+			],
+			[
+				"a body over 5 KB",
+				() => Response.json({ ...DOCUMENT, padding: "x".repeat(5_120) }),
+			],
+			[
+				"another client_id",
+				() => Response.json({ ...DOCUMENT, client_id: `${CLIENT_URL}/` }),
+			],
+			[
+				"an unlisted redirect URI",
+				() =>
+					Response.json({
+						...DOCUMENT,
+						redirect_uris: ["https://client.example.com/cb"],
+					}),
+			],
+			["a failed fetch", () => Promise.reject(new TypeError("network"))],
+		])("shows invalid_link for %s", async (_, res) => {
+			const { authlet } = setup({ fetchClientMetadata: serve(res) });
+			const authorized = await handle(
+				authlet,
+				asUser(authorizeUrl(CLIENT_URL), "alice"),
+			);
+
+			expect(authorized.headers.get("Location")).toBe(
+				"/consent?error=invalid_link",
+			);
+		});
+
+		describe("with fake timers", () => {
+			beforeEach(() => {
+				vi.useFakeTimers();
+			});
+
+			afterEach(() => {
+				vi.useRealTimers();
+			});
+
+			it("gives up after 5 seconds on a fetch that ignores its signal", async () => {
+				const { authlet } = setup({
+					fetchClientMetadata: () =>
+						new Promise<Response>((resolve) => {
+							setTimeout(() => {
+								resolve(Response.json(DOCUMENT));
+							}, 10_000);
+						}),
+				});
+				const pending = handle(
+					authlet,
+					asUser(authorizeUrl(CLIENT_URL), "alice"),
+				);
+
+				await vi.advanceTimersByTimeAsync(5_000);
+
+				expect((await pending).headers.get("Location")).toBe(
+					"/consent?error=invalid_link",
+				);
+			});
+
+			it("clears its deadline after a fetch", async () => {
+				const { authlet } = setup({
+					fetchClientMetadata: serve(() => Response.json(DOCUMENT)),
+				});
+
+				await consentFor(authlet);
+
+				expect(vi.getTimerCount()).toBe(0);
+			});
 		});
 	});
 
