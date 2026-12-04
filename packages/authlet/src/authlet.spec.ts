@@ -55,6 +55,11 @@ const createStore = (refuse = false) => {
 				refreshToken: mint(entry.userId, entry.authorization),
 			});
 		},
+		revoke: ({ token }) => {
+			tokens.delete(token);
+
+			return Promise.resolve();
+		},
 	};
 
 	return { tokens, hooks };
@@ -307,6 +312,125 @@ describe("createAuthlet", () => {
 			});
 
 			await expect(reused.json()).resolves.toEqual({ error: "invalid_grant" });
+		});
+	});
+
+	describe("revoke", () => {
+		const revokeRequest = async (
+			authlet: Authlet<Authorization, User>,
+			params: Record<string, string>,
+		) =>
+			await authlet.handle(
+				new Request(`${ISSUER}/revoke`, {
+					method: "POST",
+					headers: { "Content-Type": "application/x-www-form-urlencoded" },
+					body: new URLSearchParams(params),
+				}),
+			);
+
+		const issueTokens = async (authlet: Authlet<Authorization, User>) => {
+			const { clientId, code } = await authorizeCode(authlet);
+			const tokens = (await (
+				await tokenRequest(authlet, {
+					grant_type: "authorization_code",
+					client_id: clientId,
+					code,
+					code_verifier: VERIFIER,
+				})
+			).json()) as { access_token: string; refresh_token: string };
+
+			return { clientId, ...tokens };
+		};
+
+		it("revokes a refresh token issued to the client", async () => {
+			const { authlet, store } = setup();
+			const revoke = vi.spyOn(store.hooks, "revoke");
+			const { clientId, refresh_token } = await issueTokens(authlet);
+			const res = await revokeRequest(authlet, {
+				client_id: clientId,
+				token: refresh_token,
+				token_type_hint: "refresh_token",
+			});
+
+			expect(res?.status).toBe(200);
+			expect(res?.headers.get("Access-Control-Allow-Origin")).toBe("*");
+			expect(revoke).toHaveBeenCalledWith({
+				token: "rt-2",
+				tokenType: "refresh_token",
+				client: { id: clientId, kind: "registered" },
+			});
+
+			const refreshed = await tokenRequest(authlet, {
+				grant_type: "refresh_token",
+				client_id: clientId,
+				refresh_token,
+			});
+
+			await expect(refreshed.json()).resolves.toEqual({
+				error: "invalid_grant",
+			});
+		});
+
+		it("ignores a refresh token issued to another client", async () => {
+			const { authlet, store } = setup();
+			const revoke = vi.spyOn(store.hooks, "revoke");
+			const { refresh_token } = await issueTokens(authlet);
+			const res = await revokeRequest(authlet, {
+				client_id: "another-client",
+				token: refresh_token,
+			});
+
+			expect(res?.status).toBe(200);
+			expect(revoke).not.toHaveBeenCalled();
+		});
+
+		it("passes any other token on as an access token", async () => {
+			const { authlet, store } = setup();
+			const revoke = vi.spyOn(store.hooks, "revoke");
+			const { clientId, access_token } = await issueTokens(authlet);
+			const res = await revokeRequest(authlet, {
+				client_id: clientId,
+				token: access_token,
+			});
+
+			expect(res?.status).toBe(200);
+			expect(revoke).toHaveBeenCalledWith({
+				token: access_token,
+				tokenType: "access_token",
+				client: { id: clientId, kind: "registered" },
+			});
+		});
+
+		it.each([{ token: "x" }, { client_id: "x" }])(
+			"refuses a request with only %o",
+			async (params) => {
+				const { authlet } = setup();
+				const res = await revokeRequest(authlet, params);
+
+				await expect(res?.json()).resolves.toEqual({
+					error: "invalid_request",
+				});
+			},
+		);
+
+		it("is neither served nor advertised without the hook", async () => {
+			const store = createStore();
+
+			delete store.hooks.revoke;
+
+			const { authlet } = setup({ store });
+
+			await expect(
+				revokeRequest(authlet, { client_id: "x", token: "x" }),
+			).resolves.toBeNull();
+			await expect(
+				(
+					await handle(
+						authlet,
+						new Request(`${ISSUER}/.well-known/openid-configuration`),
+					)
+				).json(),
+			).resolves.not.toHaveProperty("revocation_endpoint");
 		});
 	});
 

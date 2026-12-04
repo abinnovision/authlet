@@ -6,6 +6,7 @@ so it runs on Node, Deno, Bun and edge runtimes. Bring your own users, sessions 
 It serves the authorization code flow with PKCE for public clients, with dynamic client
 registration (RFC 7591), optional [Client ID Metadata Documents](#client-id-metadata-documents),
 resource indicators (RFC 8707), protected resource metadata (RFC 9728), refresh token rotation,
+optional token revocation (RFC 7009),
 and optional [scopes](#scopes) with step-up (RFC 6750 `insufficient_scope`). MCP clients use this
 profile, so an MCP server is the typical host, but any API can use it. There is no client
 credentials or device flow, and no OpenID Connect ID tokens.
@@ -30,6 +31,7 @@ const authlet = createAuthlet<Capabilities, AppUser>({
     }), // or null to refuse
     refresh: async ({ refreshToken, grantType, client, scope }) =>
       rotated ?? null, // grantType: "authorization_code" | "refresh_token"
+    revoke: async ({ token, tokenType, client }) => {}, // optional, enables /revoke
   },
 });
 
@@ -96,6 +98,11 @@ browser then goes to `consentPage?error=forbidden`.
 Redeeming the code calls `tokens.refresh` with `grantType: "authorization_code"`, which mints the
 client's first token pair. Refusing a refresh token that was already used makes the code
 single-use.
+
+With `tokens.revoke`, clients can revoke their tokens on sign-out at `/revoke` (RFC 7009). A
+refresh token reaches the hook unwrapped, and only when it was issued to the requesting client.
+Anything else arrives as `tokenType: "access_token"`, exactly as the client sent it, so ignore
+tokens you don't know or didn't issue to `client`. Revoke the whole grant either way.
 
 A consent stays valid for 20 minutes, so submitting the form twice creates two grants for the
 same client.
@@ -197,7 +204,7 @@ The issuer defaults to `${resource}/oauth`. With `resource: "https://cms.example
 
 | Path                                                    | Serves                                        | Root route needed |
 | ------------------------------------------------------- | --------------------------------------------- | ----------------- |
-| `/api/mcp/oauth/authorize`, `/token`, `/register`       | the endpoints                                 | no                |
+| `/api/mcp/oauth/authorize`, `/token`, `/register`       | the endpoints (and `/revoke`, if enabled)     | no                |
 | `/api/mcp/oauth/.well-known/openid-configuration`       | AS metadata (OpenID discovery, path appended) | no                |
 | `/api/mcp/oauth/.well-known/oauth-protected-resource`   | resource metadata, linked from `challenge`    | no                |
 | `/.well-known/oauth-authorization-server/api/mcp/oauth` | AS metadata (RFC 8414)                        | yes, optional     |
