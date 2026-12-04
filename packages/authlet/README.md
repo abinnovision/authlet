@@ -150,7 +150,10 @@ authlet can't check these, because they happen in the app:
 3. On the login page, only follow a `returnTo` that starts with a single `/`.
 4. Use a session cookie with `SameSite=Lax` or stricter.
 5. Use a random secret of at least 32 bytes, or a generated `CryptoKey`, and keep it out of source
-   control. Anyone with it can forge client IDs and consents, and there is no key rotation yet.
+   control. Anyone with it can forge client IDs and consents. To rotate, pass
+   `secret: [newSecret, oldSecret]` and drop the old one later. Refresh tokens move to the new
+   secret on their next refresh. Registered client IDs never do, so dropping the old secret makes
+   those clients register again. After a leak, drop it right away.
 6. Derive a function-valued `resource` or `issuer` from trusted configuration only, never from
    `Host` or `X-Forwarded-*` headers without an allowlist.
 7. When `tokens.refresh` gets a `scope` array, mint the access token with exactly that scope and

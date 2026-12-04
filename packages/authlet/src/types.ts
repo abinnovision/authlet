@@ -153,8 +153,13 @@ export interface AuthletOptions<
 	 */
 	consentPage: Resolvable<string>;
 
-	/** For the built-in AES-GCM sealer: at least 32 characters, or an AES-GCM `CryptoKey`. */
-	secret: string | CryptoKey;
+	/**
+	 * For the built-in AES-GCM sealer: at least 32 characters, or an AES-GCM `CryptoKey`. To
+	 * rotate, pass `[newSecret, oldSecret]`: new values are sealed with the first, and any of
+	 * them unseals. Refresh tokens move to the new secret on their next refresh, but registered
+	 * client IDs never do, so dropping the old secret makes those clients register again.
+	 */
+	secret: string | CryptoKey | readonly (string | CryptoKey)[];
 
 	tokens: TokenHooks<TAuthorization, TUser>;
 
