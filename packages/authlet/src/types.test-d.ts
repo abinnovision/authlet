@@ -97,6 +97,61 @@ createAuthlet<Capabilities>({
 	},
 }) satisfies Authlet<Capabilities>;
 
+// Scopes: both hooks get `undefined` when scopes are off, so they must check before reading.
+createAuthlet<Capabilities, McpUser>({
+	resource: "https://cms.example.com/api/mcp",
+	getUser: sessionUser,
+	loginUrl: (returnTo) => returnTo,
+	consentPage: "/consent",
+	secret: "a-secret-of-at-least-32-characters",
+	scopes: ["read", "write"],
+	tokens: {
+		issue: async ({ user, authorization, scope }) => {
+			scope satisfies string[] | undefined;
+			// @ts-expect-error `scope` is `undefined` when scopes are off.
+			void scope.length;
+
+			return await mint(user, authorization);
+		},
+		refresh: async ({ refreshToken, scope }) => {
+			scope satisfies string[] | undefined;
+			// @ts-expect-error `scope` is `undefined` for grants made without scopes.
+			void scope.length;
+
+			return await rotate(refreshToken, false);
+		},
+	},
+});
+
+void authlet.decide(new Request("https://cms.example.com"), {
+	consent: "",
+	allow: true,
+	authorization: {},
+	scope: ["write"],
+});
+
+void authlet.decide(new Request("https://cms.example.com"), {
+	consent: "",
+	allow: true,
+	authorization: {},
+	// @ts-expect-error The granted scope is a list.
+	scope: "write",
+});
+
+void authlet.decide(new Request("https://cms.example.com"), {
+	consent: "",
+	allow: false,
+	// @ts-expect-error Denying grants no scope.
+	scope: ["write"],
+});
+
+authlet.challenge(new Request("https://cms.example.com"), {
+	scope: ["write"],
+}) satisfies Response;
+authlet.challenge(new Request("https://cms.example.com")) satisfies Response;
+
+const requestedScope = (consent: Consent<McpUser>): string[] => consent.scope;
+
 // The resource route: a `Response` is returned as is, and the rest is the verifier's type.
 const resourceRoute = async (req: Request): Promise<Response> => {
 	const auth = await authlet.authenticate(req, (token) =>
@@ -129,4 +184,4 @@ const clientIdentity = (consent: Consent<McpUser>): string => {
 	return consent.client.name;
 };
 
-export { clientIdentity, consentPost, resourceRoute };
+export { clientIdentity, consentPost, requestedScope, resourceRoute };

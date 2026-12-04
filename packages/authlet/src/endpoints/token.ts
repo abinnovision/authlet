@@ -1,14 +1,18 @@
 import { isClientIdUrl } from "../client.js";
 import { json, oauthError, readBody } from "../http.js";
 import { verifyCodeChallenge } from "../pkce.js";
+import { parseScope, splitScope } from "../scope.js";
 
 import type { Context } from "../context.js";
 import type { AuthletUser } from "../types.js";
 
-/** The app refresh token to rotate, and the resource it was issued for. */
+/** The app refresh token to rotate, and the resource and scope it was issued for. */
 interface Grant {
 	refreshToken: string;
 	resource: string;
+
+	/** The sealed scope as is. Absent for a grant made without scopes. */
+	rawScope?: string[] | undefined;
 }
 
 /** A parameter the client may leave out, but that must match when sent. */
@@ -40,7 +44,11 @@ const unsealCode = async <TAuthorization, TUser extends AuthletUser>(
 		return null;
 	}
 
-	return { refreshToken: code.refreshToken, resource: code.resource };
+	return {
+		refreshToken: code.refreshToken,
+		resource: code.resource,
+		rawScope: code.scope,
+	};
 };
 
 /** The grant behind a refresh token, if it was issued to this client. */
@@ -57,7 +65,11 @@ const unsealRefreshToken = async <TAuthorization, TUser extends AuthletUser>(
 
 	return wrapper?.clientId === clientId &&
 		matchesIfSent(form, "resource", wrapper.resource)
-		? { refreshToken: wrapper.refreshToken, resource: wrapper.resource }
+		? {
+				refreshToken: wrapper.refreshToken,
+				resource: wrapper.resource,
+				rawScope: wrapper.scope,
+			}
 		: null;
 };
 
@@ -100,19 +112,38 @@ const token = async <TAuthorization, TUser extends AuthletUser>(
 		? await unsealCode(ctx, form, clientId)
 		: await unsealRefreshToken(ctx, form, clientId);
 
+	if (!grant) {
+		return oauthError("invalid_grant");
+	}
+
+	const { scopes } = ctx.options;
+	let scope: string[] | undefined;
+
+	// A refresh may narrow the grant, never widen it, and is checked before the app's token is used.
+	if (scopes?.length) {
+		const requested = isCode ? [] : splitScope(form.get("scope"));
+		const granted = grant.rawScope && parseScope(grant.rawScope, scopes);
+
+		if (requested.some((value) => !granted?.includes(value))) {
+			return oauthError("invalid_scope");
+		}
+
+		scope =
+			granted && (requested.length ? parseScope(requested, granted) : granted);
+	}
+
 	/*
 	 * Redeeming a code rotates the refresh token sealed in it. The app refuses a used one, so a
 	 * code works only once.
 	 */
-	const tokens =
-		grant &&
-		(await ctx.options.tokens.refresh({
-			refreshToken: grant.refreshToken,
-			client: { id: clientId, kind },
-			grantType,
-		}));
+	const tokens = await ctx.options.tokens.refresh({
+		refreshToken: grant.refreshToken,
+		client: { id: clientId, kind },
+		grantType,
+		scope,
+	});
 
-	if (!grant || !tokens) {
+	if (!tokens) {
 		return oauthError("invalid_grant");
 	}
 
@@ -123,6 +154,8 @@ const token = async <TAuthorization, TUser extends AuthletUser>(
 			clientId,
 			resource: grant.resource,
 			refreshToken: tokens.refreshToken,
+			// The grant itself never changes, whatever this access token got.
+			...(grant.rawScope ? { scope: grant.rawScope } : {}),
 		},
 	});
 
@@ -131,6 +164,7 @@ const token = async <TAuthorization, TUser extends AuthletUser>(
 		token_type: "Bearer",
 		refresh_token: refreshToken,
 		...(tokens.expiresIn === undefined ? {} : { expires_in: tokens.expiresIn }),
+		...(scope ? { scope: scope.join(" ") } : {}),
 	});
 };
 

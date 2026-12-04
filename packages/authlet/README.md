@@ -5,9 +5,10 @@ so it runs on Node, Deno, Bun and edge runtimes. Bring your own users, sessions 
 
 It serves the authorization code flow with PKCE for public clients, with dynamic client
 registration (RFC 7591), optional [Client ID Metadata Documents](#client-id-metadata-documents),
-resource indicators (RFC 8707), protected resource metadata (RFC 9728) and refresh token
-rotation. MCP clients use this profile, so an MCP server is the typical host, but any API can use
-it. There is no client credentials or device flow, no OpenID Connect ID tokens, and no scopes yet.
+resource indicators (RFC 8707), protected resource metadata (RFC 9728), refresh token rotation,
+and optional [scopes](#scopes) with step-up (RFC 6750 `insufficient_scope`). MCP clients use this
+profile, so an MCP server is the typical host, but any API can use it. There is no client
+credentials or device flow, and no OpenID Connect ID tokens.
 
 ## Usage
 
@@ -22,17 +23,20 @@ const authlet = createAuthlet<Capabilities, AppUser>({
   consentPage: "/admin/mcp/authorize", // gets ?consent=… or ?error=…
   secret: process.env.AUTHLET_SECRET!, // >= 32 chars, or an AES-GCM CryptoKey
   fetchClientMetadata: guardedFetch, // optional, enables Client ID Metadata Documents
+  scopes: ["read", "write"], // optional, advertised as scopes_supported
   tokens: {
-    issue: async ({ user, client, authorization, resource }) => ({
+    issue: async ({ user, client, authorization, resource, scope }) => ({
       refreshToken,
     }), // or null to refuse
-    refresh: async ({ refreshToken, grantType, client }) => rotated ?? null, // grantType: "authorization_code" | "refresh_token"
+    refresh: async ({ refreshToken, grantType, client, scope }) =>
+      rotated ?? null, // grantType: "authorization_code" | "refresh_token"
   },
 });
 
 authlet.handle(req); // Promise<Response | null>: OAuth endpoints, AS and resource metadata
 authlet.authenticate(req, verify); // Promise<T | Response>: the app's auth info, or the 401
 authlet.challenge(req); // 401 with WWW-Authenticate: Bearer resource_metadata="..."
+authlet.challenge(req, { scope: ["write"] }); // 403 insufficient_scope
 authlet.readConsent(req, consent); // Promise<Consent<AppUser> | null>, for rendering the consent page
 authlet.decide(req, { consent, allow: true, authorization }); // Promise<Response>: redirect with a code
 authlet.decide(req, { consent, allow: false }); // Promise<Response>: redirect with access_denied
@@ -96,6 +100,35 @@ single-use.
 A consent stays valid for 20 minutes, so submitting the form twice creates two grants for the
 same client.
 
+### Scopes
+
+Scopes are off until the app sets `scopes`. Clients then request a `scope`, and values not in
+`scopes` are dropped. `readConsent` returns the requested scope, so the page can pre-check it.
+`decide` takes the `scope` the user grants (default: the requested scope). It can only narrow the
+request, or pick any configured scope when the client asked for none.
+
+`tokens.issue` gets the granted scope. `tokens.refresh` gets the scope for the new access token:
+the grant, or a subset the client asked for on refresh. Anything else is `invalid_scope`, and the
+app's refresh token stays unused. The grant itself never changes, and the token response echoes
+the access token's scope, except for a grant from before scopes were enabled.
+
+`scope: undefined` in `issue` means scopes are off. In `refresh` it means scopes are off, or the
+grant was made before they were enabled. Map it from the stored authorization, grant a default,
+or return `null` to force re-authorization, but never read it as "all configured scopes". A grant
+from before scopes stays unscoped across refreshes until the client authorizes again.
+
+For step-up, a route whose token lacks a scope answers with every scope the request needs:
+
+```ts
+if (!auth.scope.includes("write")) {
+  return authlet.challenge(req, { scope: ["read", "write"] }); // 403 insufficient_scope
+}
+```
+
+The client then authorizes again. It should request the scopes it holds plus the new ones, since
+the new grant replaces the old one. `scope` in client registrations and metadata documents is
+ignored.
+
 ## What the host app must do
 
 authlet can't check these, because they happen in the app:
@@ -120,6 +153,8 @@ authlet can't check these, because they happen in the app:
    control. Anyone with it can forge client IDs and consents, and there is no key rotation yet.
 6. Derive a function-valued `resource` or `issuer` from trusted configuration only, never from
    `Host` or `X-Forwarded-*` headers without an allowlist.
+7. When `tokens.refresh` gets a `scope` array, mint the access token with exactly that scope and
+   check it in `verify` or the route. When it gets `undefined`, apply your own policy.
 
 ## Client ID Metadata Documents
 

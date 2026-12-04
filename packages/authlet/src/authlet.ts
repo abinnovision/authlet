@@ -9,6 +9,7 @@ import {
 import { register } from "./endpoints/register.js";
 import { token } from "./endpoints/token.js";
 import { methodNotAllowed, preflight, withParams } from "./http.js";
+import { assertScopes } from "./scope.js";
 import { createSealer } from "./seal.js";
 import { deriveUrls, matchEndpoint } from "./urls.js";
 
@@ -63,6 +64,10 @@ const createAuthlet: CreateAuthlet = <
 		withParams(options.consentPage, {});
 	}
 
+	if (options.scopes) {
+		assertScopes(options.scopes, true);
+	}
+
 	const routes: Record<AuthletEndpoint, Route<TAuthorization, TUser>> = {
 		authorize: { method: "GET", cors: false, run: authorize },
 		token: { method: "POST", cors: true, run: token },
@@ -72,18 +77,44 @@ const createAuthlet: CreateAuthlet = <
 			method: "GET",
 			cors: true,
 			run: ({ urls }) =>
-				authorizationServerMetadata(urls, Boolean(options.fetchClientMetadata)),
+				authorizationServerMetadata(
+					urls,
+					Boolean(options.fetchClientMetadata),
+					options.scopes,
+				),
 		},
 		resourceMetadata: {
 			method: "GET",
 			cors: true,
-			run: ({ urls }) => resourceMetadata(urls),
+			run: ({ urls }) => resourceMetadata(urls, options.scopes),
 		},
 	};
 
-	const challenge = (req: Request): Response => {
+	const challenge = (
+		req: Request,
+		challengeOptions?: { scope: readonly string[] },
+	): Response => {
 		const { urls } = contextFor(req);
 		const params = [`resource_metadata="${urls.resourceMetadata}"`];
+
+		// RFC 6750 section 3.1: a token without the scopes the request needs.
+		if (challengeOptions?.scope !== undefined) {
+			const { scope } = challengeOptions;
+
+			// Also keeps quotes and separators out of the header.
+			assertScopes(scope, false);
+
+			return new Response(null, {
+				status: 403,
+				headers: {
+					"WWW-Authenticate": `Bearer ${[
+						'error="insufficient_scope"',
+						...(scope.length ? [`scope="${scope.join(" ")}"`] : []),
+						...params,
+					].join(", ")}`,
+				},
+			});
+		}
 
 		// RFC 6750 section 3.1: a request that sent a bearer token learns it was rejected.
 		if (/^bearer\b/i.test(req.headers.get("Authorization") ?? "")) {

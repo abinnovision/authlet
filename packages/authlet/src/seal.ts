@@ -19,6 +19,9 @@ interface SealedValues {
 
 		/** The metadata document's client name, so the consent page needs no second fetch. */
 		clientName?: string;
+
+		/** Requested scope within `scopes`. Present on scoped hosts, even empty. */
+		scope?: string[];
 	};
 
 	/** The authorization code, carrying the refresh token the app issued on consent. */
@@ -28,10 +31,20 @@ interface SealedValues {
 		codeChallenge: string;
 		resource: string;
 		refreshToken: string;
+
+		/** Granted scope. Present on scoped hosts, even empty. */
+		scope?: string[];
 	};
 
 	/** The `refresh_token` handed to the client, wrapping the app's own refresh token. */
-	refresh: { clientId: string; resource: string; refreshToken: string };
+	refresh: {
+		clientId: string;
+		resource: string;
+		refreshToken: string;
+
+		/** Granted scope, resealed unchanged on every rotation. Absent: no scoped grant. */
+		scope?: string[];
+	};
 }
 
 type SealType = keyof SealedValues;

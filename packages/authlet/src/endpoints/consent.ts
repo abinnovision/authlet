@@ -1,6 +1,7 @@
 import { isClientIdUrl } from "../client.js";
 import { getBrowserUser, toConsentPage } from "../context.js";
 import { redirect, withParams } from "../http.js";
+import { parseScope } from "../scope.js";
 
 import type { Context } from "../context.js";
 import type { SealedValues } from "../seal.js";
@@ -70,6 +71,7 @@ const readConsent = async <TAuthorization, TUser extends AuthletUser>(
 			client: loaded.client,
 			user: loaded.user,
 			resource: loaded.consent.resource,
+			scope: loaded.consent.scope ?? [],
 		}
 	);
 };
@@ -132,11 +134,25 @@ const decide = async <TAuthorization, TUser extends AuthletUser>(
 		return toClient({ error: "access_denied" });
 	}
 
+	const { scopes } = ctx.options;
+	let scope: string[] | undefined;
+
+	if (scopes?.length) {
+		// The request is a ceiling the user can only lower; an empty one allows any configured scope.
+		const requested = parseScope(consent.scope, scopes);
+
+		scope = parseScope(
+			args.scope ?? requested,
+			requested.length ? requested : scopes,
+		);
+	}
+
 	const issued = await ctx.options.tokens.issue({
 		user,
 		client,
 		authorization: args.authorization,
 		resource: consent.resource,
+		scope,
 	});
 
 	if (!issued) {
@@ -152,6 +168,7 @@ const decide = async <TAuthorization, TUser extends AuthletUser>(
 			codeChallenge: consent.codeChallenge,
 			resource: consent.resource,
 			refreshToken: issued.refreshToken,
+			...(scope ? { scope } : {}),
 		},
 	});
 
