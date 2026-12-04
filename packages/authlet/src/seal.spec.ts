@@ -138,6 +138,36 @@ describe("createSealer", () => {
 		).resolves.toEqual(CLIENT);
 	});
 
+	it("seals with the first secret and unseals with any", async () => {
+		const other = `${SECRET}-other`;
+		const old = await createSealer(SECRET).seal({
+			issuer: ISSUER,
+			type: "client",
+			data: CLIENT,
+		});
+		const rotated = createSealer([other, SECRET]);
+		const value = await rotated.seal({
+			issuer: ISSUER,
+			type: "client",
+			data: CLIENT,
+		});
+
+		await expect(
+			rotated.unseal({ issuer: ISSUER, type: "client", value: old }),
+		).resolves.toEqual(CLIENT);
+		await expect(
+			createSealer(other).unseal({ issuer: ISSUER, type: "client", value }),
+		).resolves.toEqual(CLIENT);
+		await expect(
+			createSealer(SECRET).unseal({ issuer: ISSUER, type: "client", value }),
+		).resolves.toBeUndefined();
+	});
+
+	it("rejects an empty secret list or a short secret in it", () => {
+		expect(() => createSealer([])).toThrow(/empty/);
+		expect(() => createSealer([SECRET, "short"])).toThrow(/at least 32/);
+	});
+
 	it("rejects a short secret at creation", () => {
 		expect(() => createSealer("short")).toThrow(/at least 32/);
 	});

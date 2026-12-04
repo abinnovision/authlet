@@ -122,11 +122,9 @@ const isSealingKey = (key: CryptoKey): boolean =>
 	key.usages.includes("encrypt") &&
 	key.usages.includes("decrypt");
 
-/**
- * Creates a sealer from a secret string (at least 32 characters, stretched with HKDF) or a
- * 256-bit AES-GCM `CryptoKey` with the `encrypt` and `decrypt` usages.
- */
-const createSealer = (secret: string | CryptoKey): Sealer => {
+type Secret = string | CryptoKey;
+
+const toKey = (secret: Secret): Promise<CryptoKey> => {
 	// Checked here, not in deriveKey, so a bad secret fails at setup instead of as an unhandled rejection.
 	if (typeof secret === "string" && secret.length < MIN_SECRET_LENGTH) {
 		throw new Error(
@@ -140,8 +138,24 @@ const createSealer = (secret: string | CryptoKey): Sealer => {
 		);
 	}
 
-	const key =
-		typeof secret === "string" ? deriveKey(secret) : Promise.resolve(secret);
+	return typeof secret === "string"
+		? deriveKey(secret)
+		: Promise.resolve(secret);
+};
+
+/**
+ * Creates a sealer from a secret string (at least 32 characters, stretched with HKDF) or a
+ * 256-bit AES-GCM `CryptoKey` with the `encrypt` and `decrypt` usages. A list seals with its
+ * first secret and unseals with any of them, so a new secret can be rolled out before the old
+ * one is dropped.
+ */
+const createSealer = (secret: Secret | readonly Secret[]): Sealer => {
+	const keys = [secret].flat().map(toKey);
+	const [key] = keys;
+
+	if (!key) {
+		throw new Error("The authlet secret list must not be empty.");
+	}
 
 	return {
 		seal: async ({ issuer, type, data }) => {
@@ -172,16 +186,21 @@ const createSealer = (secret: string | CryptoKey): Sealer => {
 			}
 
 			try {
-				const { payload } = await jwtDecrypt<{ data: SealedValues[K] }>(
-					value,
-					await key,
-					{
-						issuer,
-						typ: typHeader(type),
-						clockTolerance: CLOCK_TOLERANCE,
-						keyManagementAlgorithms: ["dir"],
-						contentEncryptionAlgorithms: ["A256GCM"],
-					},
+				const { payload } = await Promise.any(
+					keys.map(
+						async (candidate) =>
+							await jwtDecrypt<{ data: SealedValues[K] }>(
+								value,
+								await candidate,
+								{
+									issuer,
+									typ: typHeader(type),
+									clockTolerance: CLOCK_TOLERANCE,
+									keyManagementAlgorithms: ["dir"],
+									contentEncryptionAlgorithms: ["A256GCM"],
+								},
+							),
+					),
 				);
 
 				return payload.data;
