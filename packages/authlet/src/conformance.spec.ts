@@ -45,6 +45,11 @@ const createTokenHooks = (
 				refreshToken: next(),
 			});
 		},
+		revoke: ({ token }) => {
+			used.add(token);
+
+			return Promise.resolve();
+		},
 	};
 };
 
@@ -280,6 +285,30 @@ describe.each(["oauth2", "oidc"] as const)("with %s discovery", (algorithm) => {
 			});
 		},
 	);
+
+	it("revokes a refresh token", async () => {
+		const host = setup();
+		const as = await discover(host, algorithm);
+
+		expect(as.revocation_endpoint).toBe(`${ISSUER}/revoke`);
+
+		const client = await registerClient(host, as);
+		const tokens = await authorize(host, as, client);
+
+		await oauth.processRevocationResponse(
+			await oauth.revocationRequest(
+				as,
+				client,
+				oauth.None(),
+				tokens.refresh_token ?? "",
+				host.options,
+			),
+		);
+
+		await expect(
+			refresh(host, as, client, tokens.refresh_token),
+		).rejects.toBeInstanceOf(oauth.ResponseBodyError);
+	});
 
 	it("grants, narrows and steps up scopes", async () => {
 		const host = setup(["read", "write"]);

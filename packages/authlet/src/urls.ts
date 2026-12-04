@@ -7,6 +7,7 @@ interface AuthletUrls {
 	authorizationEndpoint: string;
 	tokenEndpoint: string;
 	registrationEndpoint: string;
+	revocationEndpoint: string;
 
 	/** An empty key set: OpenID discovery requires `jwks_uri`, though no ID tokens are issued. */
 	jwksUri: string;
@@ -23,6 +24,7 @@ type AuthletEndpoint =
 	| "authorize"
 	| "token"
 	| "register"
+	| "revoke"
 	| "jwks"
 	| "authorizationServerMetadata"
 	| "resourceMetadata";
@@ -69,6 +71,7 @@ const deriveUrls = (args: {
 		authorizationEndpoint: `${issuer}/authorize`,
 		tokenEndpoint: `${issuer}/token`,
 		registrationEndpoint: `${issuer}/register`,
+		revocationEndpoint: `${issuer}/revoke`,
 		jwksUri: `${issuer}/jwks`,
 		resourceMetadata: `${issuer}/.well-known/oauth-protected-resource`,
 	};
@@ -97,6 +100,7 @@ const matchEndpoint = (
 		[urls.authorizationEndpoint, "authorize"],
 		[urls.tokenEndpoint, "token"],
 		[urls.registrationEndpoint, "register"],
+		[urls.revocationEndpoint, "revoke"],
 		[urls.jwksUri, "jwks"],
 		[
 			`${urls.issuer}/.well-known/openid-configuration`,

@@ -1,5 +1,6 @@
 import { json } from "../http.js";
 
+import type { AuthletOptions, AuthletUser } from "../types.js";
 import type { AuthletUrls } from "../urls.js";
 
 /**
@@ -7,10 +8,13 @@ import type { AuthletUrls } from "../urls.js";
  * carries the fields OpenID discovery requires, since some clients (MCP among them) read it from
  * `openid-configuration`; no ID tokens are issued.
  */
-const authorizationServerMetadata = (
+const authorizationServerMetadata = <TAuthorization, TUser extends AuthletUser>(
 	urls: AuthletUrls,
-	clientMetadataDocuments: boolean,
-	scopes: readonly string[] | undefined,
+	{
+		fetchClientMetadata,
+		scopes,
+		tokens,
+	}: AuthletOptions<TAuthorization, TUser>,
 ): Response =>
 	json({
 		issuer: urls.issuer,
@@ -25,10 +29,16 @@ const authorizationServerMetadata = (
 		authorization_response_iss_parameter_supported: true,
 		subject_types_supported: ["public"],
 		id_token_signing_alg_values_supported: ["RS256"],
-		...(clientMetadataDocuments
+		...(fetchClientMetadata
 			? { client_id_metadata_document_supported: true }
 			: {}),
 		...(scopes?.length ? { scopes_supported: [...scopes] } : {}),
+		...(tokens.revoke
+			? {
+					revocation_endpoint: urls.revocationEndpoint,
+					revocation_endpoint_auth_methods_supported: ["none"],
+				}
+			: {}),
 	});
 
 /** Protected resource metadata (RFC 9728) for the resource. */

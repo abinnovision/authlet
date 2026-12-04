@@ -12,6 +12,7 @@ describe("deriveUrls", () => {
 					"https://cms.example.com/api/mcp/oauth/authorize",
 				tokenEndpoint: "https://cms.example.com/api/mcp/oauth/token",
 				registrationEndpoint: "https://cms.example.com/api/mcp/oauth/register",
+				revocationEndpoint: "https://cms.example.com/api/mcp/oauth/revoke",
 				jwksUri: "https://cms.example.com/api/mcp/oauth/jwks",
 				resourceMetadata:
 					"https://cms.example.com/api/mcp/oauth/.well-known/oauth-protected-resource",

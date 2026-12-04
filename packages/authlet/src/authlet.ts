@@ -7,6 +7,7 @@ import {
 	resourceMetadata,
 } from "./endpoints/metadata.js";
 import { register } from "./endpoints/register.js";
+import { revoke } from "./endpoints/revoke.js";
 import { token } from "./endpoints/token.js";
 import { methodNotAllowed, preflight, withParams } from "./http.js";
 import { assertScopes } from "./scope.js";
@@ -68,27 +69,26 @@ const createAuthlet: CreateAuthlet = <
 		assertScopes(options.scopes, true);
 	}
 
-	const routes: Record<AuthletEndpoint, Route<TAuthorization, TUser>> = {
-		authorize: { method: "GET", cors: false, run: authorize },
-		token: { method: "POST", cors: true, run: token },
-		register: { method: "POST", cors: true, run: register },
-		jwks: { method: "GET", cors: true, run: jwks },
-		authorizationServerMetadata: {
-			method: "GET",
-			cors: true,
-			run: ({ urls }) =>
-				authorizationServerMetadata(
-					urls,
-					Boolean(options.fetchClientMetadata),
-					options.scopes,
-				),
-		},
-		resourceMetadata: {
-			method: "GET",
-			cors: true,
-			run: ({ urls }) => resourceMetadata(urls, options.scopes),
-		},
-	};
+	const routes: Partial<Record<AuthletEndpoint, Route<TAuthorization, TUser>>> =
+		{
+			authorize: { method: "GET", cors: false, run: authorize },
+			token: { method: "POST", cors: true, run: token },
+			register: { method: "POST", cors: true, run: register },
+			...(options.tokens.revoke
+				? { revoke: { method: "POST", cors: true, run: revoke } }
+				: {}),
+			jwks: { method: "GET", cors: true, run: jwks },
+			authorizationServerMetadata: {
+				method: "GET",
+				cors: true,
+				run: ({ urls }) => authorizationServerMetadata(urls, options),
+			},
+			resourceMetadata: {
+				method: "GET",
+				cors: true,
+				run: ({ urls }) => resourceMetadata(urls, options.scopes),
+			},
+		};
 
 	const challenge = (
 		req: Request,
@@ -131,12 +131,11 @@ const createAuthlet: CreateAuthlet = <
 		handle: async (req) => {
 			const ctx = contextFor(req);
 			const endpoint = matchEndpoint(req.url, ctx.urls);
+			const route = endpoint && routes[endpoint];
 
-			if (!endpoint) {
+			if (!route) {
 				return null;
 			}
-
-			const route = routes[endpoint];
 
 			if (route.cors && req.method === "OPTIONS") {
 				return preflight(route.method);

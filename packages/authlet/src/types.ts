@@ -87,6 +87,13 @@ export interface RefreshTokensArgs {
 	scope: string[] | undefined;
 }
 
+export interface RevokeTokenArgs {
+	/** The app's own refresh token, or the access token as the client sent it. */
+	token: string;
+	tokenType: "refresh_token" | "access_token";
+	client: Pick<AuthletClient, "id" | "kind">;
+}
+
 /** Token storage and minting, owned by the app. */
 export interface TokenHooks<TAuthorization, TUser extends AuthletUser> {
 	/**
@@ -105,6 +112,14 @@ export interface TokenHooks<TAuthorization, TUser extends AuthletUser> {
 	 * access token issued with it. `null` refuses it. Redeeming a code goes through here too.
 	 */
 	refresh: (args: RefreshTokensArgs) => Promise<IssuedTokens | null>;
+
+	/**
+	 * Revokes a token on the client's request (RFC 7009), and enables the revocation endpoint.
+	 * A refresh token is checked to belong to `client` first. An access token is passed as sent,
+	 * so ignore one that is unknown or was not issued to `client`. Revoking either should revoke
+	 * the whole grant.
+	 */
+	revoke?: (args: RevokeTokenArgs) => Promise<void>;
 }
 
 /** Why the authorization request can't be shown to the user. Never sent to the client's redirect URI. */
