@@ -10,6 +10,7 @@ import type { AuthletUrls } from "../urls.js";
 const authorizationServerMetadata = (
 	urls: AuthletUrls,
 	clientMetadataDocuments: boolean,
+	scopes: readonly string[] | undefined,
 ): Response =>
 	json({
 		issuer: urls.issuer,
@@ -27,14 +28,19 @@ const authorizationServerMetadata = (
 		...(clientMetadataDocuments
 			? { client_id_metadata_document_supported: true }
 			: {}),
+		...(scopes?.length ? { scopes_supported: [...scopes] } : {}),
 	});
 
 /** Protected resource metadata (RFC 9728) for the resource. */
-const resourceMetadata = (urls: AuthletUrls): Response =>
+const resourceMetadata = (
+	urls: AuthletUrls,
+	scopes: readonly string[] | undefined,
+): Response =>
 	json({
 		resource: urls.resource,
 		authorization_servers: [urls.issuer],
 		bearer_methods_supported: ["header"],
+		...(scopes?.length ? { scopes_supported: [...scopes] } : {}),
 	});
 
 const jwks = (): Response => json({ keys: [] });

@@ -63,6 +63,9 @@ export interface IssueTokensArgs<TAuthorization, TUser extends AuthletUser> {
 
 	/** The protected resource (RFC 8707) the tokens are for. */
 	resource: string;
+
+	/** The scope the user granted, within the requested scope. `undefined` when scopes are off. */
+	scope: string[] | undefined;
 }
 
 export interface RefreshTokensArgs {
@@ -75,6 +78,13 @@ export interface RefreshTokensArgs {
 	 * `"refresh_token"` the app may allow its own reuse leeway.
 	 */
 	grantType: "authorization_code" | "refresh_token";
+
+	/**
+	 * The scope to mint the access token with: the granted scope, or the subset the client asked
+	 * for. `undefined` when scopes are off, or for a grant made before they were enabled; the app
+	 * then applies its own policy (or returns `null` to force re-authorization).
+	 */
+	scope: string[] | undefined;
 }
 
 /** Token storage and minting, owned by the app. */
@@ -157,6 +167,13 @@ export interface AuthletOptions<
 	 * browser trigger a fetch. It may cache by HTTP cache headers, but never errors.
 	 */
 	fetchClientMetadata?: (url: string, init: RequestInit) => Promise<Response>;
+
+	/**
+	 * Scopes clients may request (RFC 6749 section 3.3), advertised as `scopes_supported`.
+	 * Others are dropped at the authorization endpoint. Unset or empty turns scopes off, and
+	 * `scope` parameters are ignored.
+	 */
+	scopes?: readonly string[];
 }
 
 /** A pending authorization, as shown on the consent page. */
@@ -164,6 +181,9 @@ export interface Consent<TUser extends AuthletUser = AuthletUser> {
 	client: AuthletClient;
 	user: TUser;
 	resource: string;
+
+	/** The scope the client requested, within `scopes`, for pre-checking the consent form. */
+	scope: string[];
 }
 
 /**
@@ -171,7 +191,17 @@ export interface Consent<TUser extends AuthletUser = AuthletUser> {
  * with; `authorization` is what the user allowed, passed to `tokens.issue`.
  */
 export type DecideArgs<TAuthorization> =
-	| { consent: string; allow: true; authorization: TAuthorization }
+	| {
+			consent: string;
+			allow: true;
+			authorization: TAuthorization;
+
+			/**
+			 * The scope the user grants. Default: the requested scope. Kept within the requested
+			 * scope, or within `scopes` when the client requested none.
+			 */
+			scope?: readonly string[];
+	  }
 	| { consent: string; allow: false };
 
 export interface Authlet<
@@ -187,10 +217,12 @@ export interface Authlet<
 	handle: (req: Request) => Promise<Response | null>;
 
 	/**
-	 * The 401 for a request to the resource without a valid token. Its `resource_metadata` points
-	 * below the issuer, which RFC 9728 clients follow, so discovery works under a base path.
+	 * Without `scope`: the 401 for a request to the resource without a valid token. Its
+	 * `resource_metadata` points below the issuer, which RFC 9728 clients follow, so discovery
+	 * works under a base path. With `scope`: the 403 `insufficient_scope` (RFC 6750 section 3.1)
+	 * naming every scope the request needs. Throws on a value that isn't a scope token.
 	 */
-	challenge: (req: Request) => Response;
+	challenge: (req: Request, options?: { scope: readonly string[] }) => Response;
 
 	/**
 	 * The app's auth info for a request bearing `Authorization: Bearer <token>` that `verify`

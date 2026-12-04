@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAuthlet } from "./authlet.js";
+import { createSealer } from "./seal.js";
 
 import type { Authlet, AuthletOptions, TokenHooks } from "./types.js";
 
@@ -62,8 +63,12 @@ const createStore = (refuse = false) => {
 const setup = ({
 	refuse = false,
 	fetchClientMetadata,
-}: Pick<AuthletOptions, "fetchClientMetadata"> & { refuse?: boolean } = {}) => {
-	const store = createStore(refuse);
+	scopes,
+	store = createStore(refuse),
+}: Pick<AuthletOptions, "fetchClientMetadata" | "scopes"> & {
+	refuse?: boolean;
+	store?: ReturnType<typeof createStore>;
+} = {}) => {
 	const authlet = createAuthlet<Authorization, User>({
 		resource: RESOURCE,
 		getUser: (req) =>
@@ -79,6 +84,7 @@ const setup = ({
 		secret: SECRET,
 		tokens: store.hooks,
 		...(fetchClientMetadata ? { fetchClientMetadata } : {}),
+		...(scopes ? { scopes } : {}),
 	});
 
 	return { authlet, store };
@@ -234,6 +240,7 @@ describe("createAuthlet", () => {
 				},
 				user: { id: "users:alice", collection: "users" },
 				resource: RESOURCE,
+				scope: [],
 			});
 
 			const decided = await authlet.decide(
@@ -339,6 +346,21 @@ describe("createAuthlet", () => {
 			});
 		});
 
+		it.each(["openid-configuration", "oauth-protected-resource"])(
+			"advertises the configured scopes in %s",
+			async (path) => {
+				const url = `${ISSUER}/.well-known/${path}`;
+				const scoped = setup({ scopes: ["read", "write"] }).authlet;
+
+				await expect(
+					(await handle(scoped, new Request(url))).json(),
+				).resolves.toMatchObject({ scopes_supported: ["read", "write"] });
+				await expect(
+					(await handle(setup().authlet, new Request(url))).json(),
+				).resolves.not.toHaveProperty("scopes_supported");
+			},
+		);
+
 		it("serves an empty key set", async () => {
 			const { authlet } = setup();
 
@@ -389,6 +411,44 @@ describe("createAuthlet", () => {
 			expect(res.headers.get("WWW-Authenticate")).toMatch(
 				/^Bearer error="invalid_token", /,
 			);
+		});
+
+		it.each([
+			["a host without scopes", undefined],
+			["a host with scopes", ["read"]],
+		])("asks for more scope with a 403 on %s", (_, scopes) => {
+			const { authlet } = setup(scopes ? { scopes } : {});
+			const res = authlet.challenge(new Request(RESOURCE), {
+				scope: ["read", "write"],
+			});
+
+			expect(res.status).toBe(403);
+			expect(res.headers.get("WWW-Authenticate")).toBe(
+				`Bearer error="insufficient_scope", scope="read write", resource_metadata="${ISSUER}/.well-known/oauth-protected-resource"`,
+			);
+		});
+
+		it("omits an empty scope and allows duplicates", () => {
+			const { authlet } = setup();
+
+			expect(
+				authlet
+					.challenge(new Request(RESOURCE), { scope: [] })
+					.headers.get("WWW-Authenticate"),
+			).not.toContain("scope=");
+			expect(
+				authlet
+					.challenge(new Request(RESOURCE), { scope: ["a", "a"] })
+					.headers.get("WWW-Authenticate"),
+			).toContain('scope="a a"');
+		});
+
+		it("refuses a scope that isn't a scope token", () => {
+			const { authlet } = setup();
+
+			expect(() =>
+				authlet.challenge(new Request(RESOURCE), { scope: ['x"y'] }),
+			).toThrow(/got "x"y"/);
 		});
 
 		it("does not report an error for another scheme", () => {
@@ -1046,6 +1106,266 @@ describe("createAuthlet", () => {
 		});
 	});
 
+	describe("scopes", () => {
+		const SCOPES = ["read", "write"];
+		const CONSENT_URL = "https://cms.example.com/consent";
+		const sealer = createSealer(SECRET);
+
+		/** Authorizes with the requested `scope`, decides with `granted` and redeems the code. */
+		const grant = async (
+			authlet: Authlet<Authorization, User>,
+			scope?: string,
+			granted?: readonly string[],
+		) => {
+			const { client_id: clientId } = (await (
+				await register(authlet)
+			).json()) as { client_id: string };
+			const consent =
+				location(
+					await handle(
+						authlet,
+						asUser(
+							authorizeUrl(clientId, scope === undefined ? {} : { scope }),
+							"alice",
+						),
+					),
+				).searchParams.get("consent") ?? "";
+			const decided = await authlet.decide(
+				asUser(CONSENT_URL, "alice", { method: "POST" }),
+				{
+					consent,
+					allow: true,
+					authorization: {},
+					...(granted ? { scope: granted } : {}),
+				},
+			);
+			const code = location(decided).searchParams.get("code") ?? "";
+			const tokens = (await (
+				await tokenRequest(authlet, {
+					grant_type: "authorization_code",
+					client_id: clientId,
+					code,
+					code_verifier: VERIFIER,
+				})
+			).json()) as Record<string, unknown> & { refresh_token: string };
+
+			return { clientId, consent, code, tokens };
+		};
+
+		const refresh = async (
+			authlet: Authlet<Authorization, User>,
+			clientId: string,
+			refreshToken: string,
+			scope?: string,
+		) =>
+			(await (
+				await tokenRequest(authlet, {
+					grant_type: "refresh_token",
+					client_id: clientId,
+					refresh_token: refreshToken,
+					...(scope === undefined ? {} : { scope }),
+				})
+			).json()) as Record<string, unknown> & { refresh_token: string };
+
+		it("drops unknown scopes and keeps the grant within the request", async () => {
+			const { authlet, store } = setup({ scopes: SCOPES });
+			const issue = vi.spyOn(store.hooks, "issue");
+			const { consent, tokens } = await grant(authlet, "read bogus", [
+				"read",
+				"write",
+			]);
+
+			await expect(
+				authlet.readConsent(asUser(CONSENT_URL, "alice"), consent),
+			).resolves.toMatchObject({ scope: ["read"] });
+			expect(issue).toHaveBeenCalledWith(
+				expect.objectContaining({ scope: ["read"] }),
+			);
+			expect(tokens["scope"]).toBe("read");
+		});
+
+		it("grants the requested scope by default", async () => {
+			const { authlet } = setup({ scopes: SCOPES });
+
+			expect((await grant(authlet, "write read")).tokens["scope"]).toBe(
+				"read write",
+			);
+		});
+
+		it("allows any configured scope when none was requested", async () => {
+			const { authlet } = setup({ scopes: SCOPES });
+
+			expect((await grant(authlet)).tokens["scope"]).toBe("");
+			expect((await grant(authlet, undefined, ["write"])).tokens["scope"]).toBe(
+				"write",
+			);
+		});
+
+		it("narrows a refresh without changing the grant", async () => {
+			const { authlet, store } = setup({ scopes: SCOPES });
+			const hook = vi.spyOn(store.hooks, "refresh");
+			const { clientId, tokens } = await grant(authlet, "read write");
+			const narrowed = await refresh(
+				authlet,
+				clientId,
+				tokens.refresh_token,
+				"read",
+			);
+
+			expect(narrowed["scope"]).toBe("read");
+			expect(hook).toHaveBeenLastCalledWith(
+				expect.objectContaining({ scope: ["read"] }),
+			);
+
+			const plain = await refresh(authlet, clientId, narrowed.refresh_token);
+
+			expect(plain["scope"]).toBe("read write");
+			expect(hook).toHaveBeenLastCalledWith(
+				expect.objectContaining({ scope: ["read", "write"] }),
+			);
+		});
+
+		it("treats a blank scope parameter as absent", async () => {
+			const { authlet, store } = setup({ scopes: SCOPES });
+			const hook = vi.spyOn(store.hooks, "refresh");
+			const { clientId, tokens } = await grant(authlet, "read write");
+
+			expect(
+				(await refresh(authlet, clientId, tokens.refresh_token, "  "))["scope"],
+			).toBe("read write");
+			expect(hook).toHaveBeenLastCalledWith(
+				expect.objectContaining({ scope: ["read", "write"] }),
+			);
+		});
+
+		it.each(["write", "read bogus"])(
+			"refuses to widen a refresh to %j without using the token",
+			async (scope) => {
+				const { authlet, store } = setup({ scopes: SCOPES });
+				const { clientId, tokens } = await grant(authlet, "read");
+				const hook = vi.spyOn(store.hooks, "refresh");
+
+				await expect(
+					refresh(authlet, clientId, tokens.refresh_token, scope),
+				).resolves.toEqual({ error: "invalid_scope" });
+				expect(hook).not.toHaveBeenCalled();
+				expect(
+					(await refresh(authlet, clientId, tokens.refresh_token))["scope"],
+				).toBe("read");
+			},
+		);
+
+		it("checks the refresh token before the scope", async () => {
+			const { authlet } = setup({ scopes: SCOPES });
+			const { clientId, tokens } = await grant(authlet, "read");
+
+			await expect(
+				refresh(authlet, clientId, "forged", "admin"),
+			).resolves.toEqual({ error: "invalid_grant" });
+			await expect(
+				refresh(authlet, "another-client", tokens.refresh_token, "admin"),
+			).resolves.toEqual({ error: "invalid_grant" });
+		});
+
+		it("follows the configured scopes without losing the grant", async () => {
+			const store = createStore();
+			const full = setup({ scopes: SCOPES, store }).authlet;
+			const narrow = setup({ scopes: ["read"], store }).authlet;
+			const { clientId, tokens } = await grant(full, "read write");
+			const narrowed = await refresh(narrow, clientId, tokens.refresh_token);
+
+			expect(narrowed["scope"]).toBe("read");
+			await expect(
+				refresh(narrow, clientId, narrowed.refresh_token, "write"),
+			).resolves.toEqual({ error: "invalid_scope" });
+			expect(
+				(await refresh(full, clientId, narrowed.refresh_token))["scope"],
+			).toBe("read write");
+		});
+
+		it("keeps the grant while scopes are turned off", async () => {
+			const store = createStore();
+			const scoped = setup({ scopes: SCOPES, store }).authlet;
+			const unscoped = setup({ store }).authlet;
+			const hook = vi.spyOn(store.hooks, "refresh");
+			const { clientId, tokens } = await grant(scoped, "read write");
+			const off = await refresh(unscoped, clientId, tokens.refresh_token);
+
+			expect(off).not.toHaveProperty("scope");
+			expect(hook).toHaveBeenLastCalledWith(
+				expect.objectContaining({ scope: undefined }),
+			);
+			expect(
+				(await refresh(scoped, clientId, off.refresh_token))["scope"],
+			).toBe("read write");
+		});
+
+		it("leaves a grant from before scopes to the app", async () => {
+			const store = createStore();
+			const scoped = setup({ scopes: SCOPES, store }).authlet;
+			const unscoped = setup({ store }).authlet;
+			const hook = vi.spyOn(store.hooks, "refresh");
+			const { clientId, tokens } = await grant(unscoped, "read");
+
+			await expect(
+				refresh(scoped, clientId, tokens.refresh_token, "read"),
+			).resolves.toEqual({ error: "invalid_scope" });
+
+			const refreshed = await refresh(scoped, clientId, tokens.refresh_token);
+
+			expect(refreshed).not.toHaveProperty("scope");
+			expect(refreshed).toHaveProperty("access_token");
+			expect(hook).toHaveBeenLastCalledWith(
+				expect.objectContaining({ scope: undefined }),
+			);
+		});
+
+		it("ignores scope entirely when scopes are off", async () => {
+			const { authlet, store } = setup();
+			const issue = vi.spyOn(store.hooks, "issue");
+			const hook = vi.spyOn(store.hooks, "refresh");
+			const { clientId, consent, code, tokens } = await grant(authlet, "read", [
+				"read",
+			]);
+
+			await expect(
+				authlet.readConsent(asUser(CONSENT_URL, "alice"), consent),
+			).resolves.toMatchObject({ scope: [] });
+			expect(issue).toHaveBeenCalledWith(
+				expect.objectContaining({ scope: undefined }),
+			);
+			expect(tokens).not.toHaveProperty("scope");
+
+			const sealed = await Promise.all([
+				sealer.unseal({ issuer: ISSUER, type: "consent", value: consent }),
+				sealer.unseal({ issuer: ISSUER, type: "code", value: code }),
+				sealer.unseal({
+					issuer: ISSUER,
+					type: "refresh",
+					value: tokens.refresh_token,
+				}),
+			]);
+
+			for (const value of sealed) {
+				expect(value).toBeDefined();
+				expect(value).not.toHaveProperty("scope");
+			}
+
+			const refreshed = await refresh(
+				authlet,
+				clientId,
+				tokens.refresh_token,
+				"anything",
+			);
+
+			expect(refreshed).toHaveProperty("access_token");
+			expect(refreshed).not.toHaveProperty("scope");
+			expect(hook).toHaveBeenLastCalledWith(
+				expect.objectContaining({ scope: undefined }),
+			);
+		});
+	});
+
 	describe("setup", () => {
 		it("refuses a non-canonical resource at setup", () => {
 			expect(() =>
@@ -1064,6 +1384,22 @@ describe("createAuthlet", () => {
 				);
 			},
 		);
+
+		it.each([[['a"b']], [["a", "a"]]])(
+			"refuses the scopes %j at setup",
+			(scopes) => {
+				expect(() => createAuthlet({ ...setupOptions(), scopes })).toThrow(
+					/scope token|listed twice/,
+				);
+			},
+		);
+
+		it("accepts unset or empty scopes", () => {
+			expect(() => createAuthlet(setupOptions())).not.toThrow();
+			expect(() =>
+				createAuthlet({ ...setupOptions(), scopes: [] }),
+			).not.toThrow();
+		});
 
 		it("resolves the resource and issuer per request", async () => {
 			const authlet = createAuthlet({

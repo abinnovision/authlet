@@ -3,6 +3,7 @@ import { getBrowserUser, toConsentPage } from "../context.js";
 import { redirect } from "../http.js";
 import { isCodeChallenge } from "../pkce.js";
 import { isRegisteredRedirectUri } from "../redirect-uri.js";
+import { parseScope } from "../scope.js";
 
 import type { Context } from "../context.js";
 import type { AuthletUser } from "../types.js";
@@ -76,6 +77,10 @@ const authorize = async <TAuthorization, TUser extends AuthletUser>(
 			userId: user.id,
 			...(state === null ? {} : { state }),
 			...(isClientIdUrl(clientId) ? { clientName: client.name } : {}),
+			// Unknown scopes are dropped, since errors never go back to the client.
+			...(options.scopes?.length
+				? { scope: parseScope(params.get("scope"), options.scopes) }
+				: {}),
 		},
 	});
 
