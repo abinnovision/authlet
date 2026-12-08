@@ -1,7 +1,7 @@
 {
 	"$schema": "https://json.schemastore.org/package.json",
 	"name": "authlet",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "Stateless, runtime-agnostic OAuth 2.1 authorization server built on Web Request and Response.",
 	"keywords": [
 		"oauth",
