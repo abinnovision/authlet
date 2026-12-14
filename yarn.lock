@@ -1331,7 +1331,7 @@ __metadata:
     "@types/node": "npm:^26"
     "@vitest/coverage-v8": "npm:^5.1.2"
     eslint: "npm:^10.15.0"
-    jose: "npm:^6.3.0"
+    jose: "npm:^6.3.1"
     oauth4webapi: "npm:^3.8.9"
     prettier: "npm:^3.10.1"
     typescript: "npm:^6.0.3"
@@ -2065,10 +2065,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jose@npm:^6.3.0":
-  version: 6.3.0
-  resolution: "jose@npm:6.3.0"
-  checksum: 10/b687dcc068dc38016948f4d987667bd7d593489b67b795948a7e2b24e5a4e4770cd6cd02c26297d2ac66fb6c246c69bc0bc2b9a3577161b40b6ace4a39c653ed
+"jose@npm:^6.3.1":
+  version: 6.3.1
+  resolution: "jose@npm:6.3.1"
+  checksum: 10/28641958349f5cbbaa6fe5b8821555a67df5565f68357d945fa005da4c892d9642780757b13a1ed65b2a391c7e9125f62397503235fcf028713db7fbe6dcb254
   languageName: node
   linkType: hard
 
