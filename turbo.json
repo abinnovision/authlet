@@ -20,7 +20,7 @@
 		"sort:fix": {},
 		"sort:check": {},
 		"build": {
-			"inputs": ["src/**/*"],
+			"inputs": ["src/**/*", "tsdown.config.ts", "tsconfig*.json"],
 			"outputs": ["dist/**/*"],
 			"dependsOn": ["^build"]
 		},
