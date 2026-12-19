@@ -1,4 +1,4 @@
 "$schema" = "https://conductor.build/schemas/settings.repo.schema.json"
 
 [scripts]
-setup = "yarn install"
+setup = "mise run setup-dev"
